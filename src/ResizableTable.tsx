@@ -1,7 +1,9 @@
 import {
   Children,
   isValidElement,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +27,36 @@ function countColumns(children: ReactNode): number {
 
 function defaultWidths(numCols: number): number[] {
   return Array(numCols).fill(DEFAULT_WIDTH);
+}
+
+function headerCells(table: HTMLTableElement | null): HTMLTableCellElement[] {
+  return Array.from(
+    table?.querySelectorAll<HTMLTableCellElement>(
+      ":scope > thead > tr:first-child > th, :scope > thead > tr:first-child > td"
+    ) ?? []
+  );
+}
+
+function readColumnGeometry(
+  table: HTMLTableElement | null,
+  wrap: HTMLDivElement | null
+): { widths: number[]; offsets: number[]; scale: number } | null {
+  const headers = headerCells(table);
+  if (!headers.length || !wrap) return null;
+  const wrapRect = wrap.getBoundingClientRect();
+  const cssWidth = parseFloat(getComputedStyle(wrap).width) || wrap.offsetWidth;
+  if (wrapRect.width <= 0 || cssWidth <= 0) return null;
+
+  // Rects and pointer coordinates include CSS zoom; handle offsets do not.
+  const scale = wrapRect.width / cssWidth;
+  const origin = wrapRect.left + wrap.clientLeft * scale;
+  const cells = headers.map((cell) => cell.getBoundingClientRect());
+  if (cells.some((cell) => cell.width <= 0)) return null;
+  return {
+    widths: cells.map((cell) => cell.width / scale),
+    offsets: cells.map((cell) => (cell.right - origin) / scale),
+    scale,
+  };
 }
 
 interface ResizableTableProps {
@@ -57,11 +89,44 @@ export function ResizableTable({
   // re-render per drag instead of one per mousemove).
   const [dragWidths, setDragWidths] = useState<number[] | null>(null);
   const effectiveWidths = dragWidths ?? propsWidths;
+  const tableRef = useRef<HTMLTableElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [measuredOffsets, setMeasuredOffsets] = useState<number[] | null>(null);
+
+  const measureColumns = useCallback(() => {
+    const geometry = readColumnGeometry(tableRef.current, wrapRef.current);
+    if (!geometry || geometry.offsets.length !== numCols) return;
+    setMeasuredOffsets((prev) =>
+      prev?.length === numCols &&
+      prev.every((offset, i) => offset === geometry.offsets[i])
+        ? prev
+        : geometry.offsets
+    );
+  }, [numCols]);
+
+  useLayoutEffect(() => {
+    measureColumns();
+  });
+
+  useEffect(() => {
+    const table = tableRef.current;
+    const wrap = wrapRef.current;
+    if (!table || !wrap) return;
+    const observer = new ResizeObserver(measureColumns);
+    observer.observe(wrap);
+    observer.observe(table);
+    for (const cell of headerCells(table)) {
+      observer.observe(cell);
+    }
+    window.addEventListener("resize", measureColumns);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measureColumns);
+    };
+  }, [children, measureColumns]);
 
   // Refs so the (run-once) listener effect can read the latest values
   // without re-binding on every prop change.
-  const propsWidthsRef = useRef(propsWidths);
-  propsWidthsRef.current = propsWidths;
   const dragWidthsRef = useRef<number[] | null>(null);
   const onWidthsChangeRef = useRef(onWidthsChange);
   onWidthsChangeRef.current = onWidthsChange;
@@ -70,14 +135,19 @@ export function ResizableTable({
     col: number;
     startX: number;
     startWidth: number;
+    startWidths: number[];
+    scale: number;
   } | null>(null);
 
   useEffect(() => {
     function onMove(e: MouseEvent) {
       const s = dragState.current;
       if (!s) return;
-      const next = Math.max(MIN_WIDTH, s.startWidth + (e.clientX - s.startX));
-      const base = dragWidthsRef.current ?? propsWidthsRef.current;
+      const next = Math.max(
+        MIN_WIDTH,
+        s.startWidth + (e.clientX - s.startX) / s.scale
+      );
+      const base = dragWidthsRef.current ?? s.startWidths;
       if (base[s.col] === next) return;
       const updated = base.slice();
       updated[s.col] = next;
@@ -111,10 +181,15 @@ export function ResizableTable({
 
   function startDrag(col: number, e: ReactMouseEvent) {
     e.preventDefault();
+    const geometry = readColumnGeometry(tableRef.current, wrapRef.current);
+    const startWidths =
+      geometry?.widths.length === numCols ? geometry.widths : effectiveWidths;
     dragState.current = {
       col,
       startX: e.clientX,
-      startWidth: effectiveWidths[col] ?? DEFAULT_WIDTH,
+      startWidth: startWidths[col] ?? DEFAULT_WIDTH,
+      startWidths,
+      scale: geometry?.scale ?? 1,
     };
     document.body.classList.add("resizing");
   }
@@ -128,14 +203,19 @@ export function ResizableTable({
     }
     return out;
   }, [effectiveWidths]);
+  const handleOffsets =
+    measuredOffsets?.length === numCols ? measuredOffsets : offsets;
 
   if (numCols === 0) {
     return <table>{children}</table>;
   }
 
   return (
-    <div className="resizable-table-wrap">
-      <table>
+    <div className="resizable-table-wrap" ref={wrapRef}>
+      <table
+        ref={tableRef}
+        style={{ width: effectiveWidths.reduce((total, w) => total + w, 0) }}
+      >
         <colgroup>
           {effectiveWidths.map((w, i) => (
             <col key={i} style={{ width: `${w}px` }} />
@@ -143,7 +223,7 @@ export function ResizableTable({
         </colgroup>
         {children}
       </table>
-      {offsets.map((off, i) => (
+      {handleOffsets.map((off, i) => (
         <div
           key={i}
           className="resize-handle"

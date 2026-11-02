@@ -61,6 +61,23 @@ describe("addTabToPane", () => {
     // Ensure pane[0] untouched.
     expect(next[0].tabs).toEqual(panes[0].tabs);
   });
+
+  it("keeps existing tab contents while applying a new section navigation", () => {
+    const existing = {
+      ...tab("/a"),
+      source: "unsaved",
+      widthsByTableOffset: { 0: [200] },
+    };
+    const panes = [makePane([tab("/b")]), makePane([existing])];
+    const navigation = { hash: "#details", id: 1 };
+    const result = addTabToPane(panes, panes[0].id, {
+      ...tab("/a"),
+      navigation,
+    });
+    expect(result.panes[1].tabs).toEqual([{ ...existing, navigation }]);
+    expect(result.panes[0]).toBe(panes[0]);
+    expect(result.focusedPaneId).toBe(panes[1].id);
+  });
 });
 
 describe("activatePath", () => {
@@ -79,6 +96,16 @@ describe("activatePath", () => {
     const { panes: next, focusedPaneId } = activatePath(panes, "/zz", panes[0].id);
     expect(next).toBe(panes);
     expect(focusedPaneId).toBe(panes[0].id);
+  });
+
+  it("updates navigation only on the requested tab", () => {
+    const panes = singlePane(tab("/a"), tab("/b"));
+    const navigation = { hash: "#details", id: 1 };
+    const result = activatePath(panes, "/b", panes[0].id, navigation);
+    expect(result.panes[0].tabs[0]).toBe(panes[0].tabs[0]);
+    expect(result.panes[0].tabs[1]).toEqual({ ...panes[0].tabs[1], navigation });
+    expect(result.panes[0].activeIndex).toBe(1);
+    expect(panes[0].tabs[1].navigation).toBeUndefined();
   });
 });
 

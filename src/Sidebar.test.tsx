@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
 import type { FileEntry } from "./fs";
@@ -71,6 +71,58 @@ describe("Sidebar", () => {
     render(<Sidebar files={sample} selectedPath={null} onSelect={onSelect} />);
     await user.click(screen.getByText("a.md"));
     expect(onSelect).toHaveBeenCalledWith("/abs/a.md");
+  });
+
+  it("right-click targets the clicked file without opening or selecting it", async () => {
+    const onSelect = vi.fn();
+    const onFileContextMenu = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Sidebar
+        files={sample}
+        selectedPath="/abs/a.md"
+        onSelect={onSelect}
+        onFileContextMenu={onFileContextMenu}
+      />
+    );
+    const target = screen.getByRole("button", { name: "z.md" });
+    await user.pointer({ keys: "[MouseRight]", target });
+    expect(onFileContextMenu).toHaveBeenCalledWith("/abs/z.md");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "a.md" })).toHaveClass(
+      "selected"
+    );
+    expect(target).not.toHaveClass("selected");
+  });
+
+  it("forwards the native context-menu action through nested directories", () => {
+    const onFileContextMenu = vi.fn();
+    render(
+      <Sidebar
+        files={sample}
+        selectedPath="/abs/sub/sub2/c.md"
+        onSelect={vi.fn()}
+        onFileContextMenu={onFileContextMenu}
+      />
+    );
+    expect(
+      fireEvent.contextMenu(screen.getByRole("button", { name: "c.md" }))
+    ).toBe(false);
+    expect(onFileContextMenu).toHaveBeenCalledWith("/abs/sub/sub2/c.md");
+  });
+
+  it("does not apply a file menu to directory rows", () => {
+    const onFileContextMenu = vi.fn();
+    render(
+      <Sidebar
+        files={sample}
+        selectedPath={null}
+        onSelect={vi.fn()}
+        onFileContextMenu={onFileContextMenu}
+      />
+    );
+    expect(fireEvent.contextMenu(screen.getByText("sub"))).toBe(true);
+    expect(onFileContextMenu).not.toHaveBeenCalled();
   });
 
   it("the active path gets the `selected` class", () => {

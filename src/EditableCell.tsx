@@ -44,6 +44,10 @@ export function EditableCell({
 
   const startOffset = node?.position?.start?.offset;
   const endOffset = node?.position?.end?.offset;
+  const isHtmlCell =
+    startOffset != null &&
+    endOffset != null &&
+    /^<td(?:\s|>)/i.test(source.slice(startOffset, endOffset).trimStart());
 
   useEffect(() => {
     if (editing && inputRef.current) {
@@ -64,7 +68,7 @@ export function EditableCell({
   }, [onEditEnd]);
 
   function startEdit(e: ReactMouseEvent<HTMLTableCellElement>) {
-    if (startOffset == null || endOffset == null) return;
+    if (startOffset == null || endOffset == null || isHtmlCell) return;
     e.preventDefault();
     setValue(rawCellText(source, startOffset, endOffset));
     cancelledRef.current = false;

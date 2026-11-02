@@ -56,8 +56,7 @@ export function findPaneByPath(
 
 /**
  * Append a tab to a pane and activate it. If the path already exists in any
- * pane, no-op on the data (caller is expected to use the returned focusedPaneId
- * to switch focus and the path's existing index to set activeIndex).
+ * pane, activate it there without replacing its contents or column widths.
  */
 export function addTabToPane(
   panes: Pane[],
@@ -66,12 +65,7 @@ export function addTabToPane(
 ): { panes: Pane[]; focusedPaneId: string } {
   const existing = findPaneByPath(panes, tab.path);
   if (existing) {
-    return {
-      panes: panes.map((p) =>
-        p.id === existing.paneId ? { ...p, activeIndex: existing.index } : p
-      ),
-      focusedPaneId: existing.paneId,
-    };
+    return activatePath(panes, tab.path, paneId, tab.navigation);
   }
   return {
     panes: panes.map((p) =>
@@ -91,13 +85,24 @@ export function addTabToPane(
 export function activatePath(
   panes: Pane[],
   path: string,
-  currentFocusedPaneId: string
+  currentFocusedPaneId: string,
+  navigation?: Tab["navigation"]
 ): { panes: Pane[]; focusedPaneId: string } {
   const found = findPaneByPath(panes, path);
   if (!found) return { panes, focusedPaneId: currentFocusedPaneId };
   return {
     panes: panes.map((p) =>
-      p.id === found.paneId ? { ...p, activeIndex: found.index } : p
+      p.id === found.paneId
+        ? {
+            ...p,
+            activeIndex: found.index,
+            tabs: navigation
+              ? p.tabs.map((t) =>
+                  t.path === path ? { ...t, navigation } : t
+                )
+              : p.tabs,
+          }
+        : p
     ),
     focusedPaneId: found.paneId,
   };

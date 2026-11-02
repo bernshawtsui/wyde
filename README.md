@@ -104,10 +104,37 @@ launches are normal double-clicks from the dock or Spotlight.
 ### Text and code files
 
 - The sidebar lists all non-hidden files in the selected folder.
+- Right-click a sidebar file and choose **Reveal in Finder** to open its
+  containing folder with the original file selected.
+- Choose **Open with Default App** from the same menu to open the original
+  file in its system-associated viewer or editor.
 - `.sql`, `.yaml`, and `.yml` files render in a dark code panel with syntax
   highlighting.
 - Other UTF-8 text files render verbatim and remain searchable.
 - Binary files show a placeholder instead of a decoding error.
+
+### Images
+
+- Open PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, and ICO files directly from the
+  sidebar for a read-only preview.
+- Markdown images (`![alt](images/photo.png)`) and HTML `<img>` tags render
+  inline. Relative paths resolve from the Markdown file's directory, including
+  parent-directory paths and URL-encoded filenames.
+- Absolute paths, `file://` URLs, HTTP(S) images, and image data URLs are
+  supported. Embedded HTML is sanitized before rendering.
+- Image previews refresh when the file changes; missing or unsupported images
+  show an error message instead of disappearing.
+
+### Document links
+
+- Click a local link such as `[Design](design/spec.md)` to open it in a Wyde
+  tab. Paths resolve from the containing Markdown file, not the folder root
+  or the Vite dev server. Parent paths, encoded filenames, and `file://` URLs
+  are supported without rewriting your Markdown.
+- Section links (`#details` or `other.md#details`) jump to matching headings
+  or explicit HTML anchors. Already-open files reuse their existing tab.
+- External URLs still open in your default browser with Cmd-click. Unsafe URL
+  schemes are blocked, and the app never navigates away from your files.
 
 ### Wide tables
 Real `<table>` elements with draggable column dividers. Drag a column
@@ -199,7 +226,8 @@ soon as you finish).
 ### Other
 | Shortcut | Action |
 | --- | --- |
-| **⌘+click** a link | Open the link in your default browser |
+| Click a local file link | Open or activate its Wyde tab |
+| **⌘+click** an external link | Open the link in your default browser |
 | **⌘-scroll** over a diagram | Zoom Mermaid diagram |
 
 ---

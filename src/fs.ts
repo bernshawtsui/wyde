@@ -5,7 +5,13 @@ import {
   writeTextFile,
 } from "@tauri-apps/plugin-fs";
 import { join } from "@tauri-apps/api/path";
-import { decodeTextFile, type DecodedFile } from "./lib/fileType";
+import {
+  decodeTextFile,
+  fileKindForPath,
+  type DecodedFile,
+} from "./lib/fileType";
+
+export type LoadedFile = DecodedFile | { kind: "image" };
 
 export interface FileEntry {
   /** Path relative to the folder root, e.g. `notes/foo.md`. */
@@ -18,11 +24,11 @@ export interface FileEntry {
 const SKIP_DIRS = new Set(["node_modules", "target", "dist", "build"]);
 
 /**
- * Read a file and classify it as text or binary. Reads raw bytes (rather than
- * assuming UTF-8) so binary files degrade to a placeholder instead of throwing
- * — see {@link decodeTextFile}.
+ * Images stream through Tauri's asset protocol instead of being decoded as
+ * UTF-8. Other files are read as raw bytes and classified as text or binary.
  */
-export async function loadFile(absPath: string): Promise<DecodedFile> {
+export async function loadFile(absPath: string): Promise<LoadedFile> {
+  if (fileKindForPath(absPath) === "image") return { kind: "image" };
   const bytes = await readBytes(absPath);
   return decodeTextFile(bytes);
 }

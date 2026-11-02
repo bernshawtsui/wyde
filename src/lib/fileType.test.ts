@@ -21,11 +21,21 @@ describe("fileKindForPath", () => {
     expect(fileKindForPath("/c/CI.YML")).toBe("yaml");
   });
 
+  it.each(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico"])(
+    "recognizes %s images case-insensitively",
+    (ext) => {
+      expect(fileKindForPath(`/images/photo.${ext}`)).toBe("image");
+      expect(fileKindForPath(`/images/photo.${ext.toUpperCase()}`)).toBe(
+        "image"
+      );
+    }
+  );
+
   it("treats everything else as plain text", () => {
     expect(fileKindForPath("/a/data.json")).toBe("text");
     expect(fileKindForPath("notes.txt")).toBe("text");
     expect(fileKindForPath("/a/Makefile")).toBe("text");
-    expect(fileKindForPath("/a/logo.png")).toBe("text");
+    expect(fileKindForPath("/a/archive.zip")).toBe("text");
   });
 
   it("does not treat a hidden-file dot as an extension", () => {

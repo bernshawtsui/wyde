@@ -27,6 +27,7 @@ export interface EditableBlockProps {
   node?: MdNodePosition;
   source: string;
   as: EditableBlockTag;
+  id?: string;
   multiline?: boolean;
   onCommit: (startOffset: number, endOffset: number, newSource: string) => void;
   onEditStart?: () => void;
@@ -50,6 +51,7 @@ export function EditableBlock({
   node,
   source,
   as,
+  id,
   multiline = true,
   onCommit,
   onEditStart,
@@ -71,11 +73,13 @@ export function EditableBlock({
   const isHeading = as.startsWith("h");
   const isAtx = sourceSlice.startsWith("#");
   const isSetext = isHeading && !isAtx;
+  // Rendered HTML has positions, but isn't part of the Markdown edit pipeline.
+  const isHtmlBlock = /^<\/?[a-z][\w-]*(?:\s|>)/i.test(sourceSlice.trimStart());
   const hasSublist =
     as === "li" &&
     Array.isArray(node?.children) &&
     node.children.some((c) => c.tagName === "ul" || c.tagName === "ol");
-  const editable = hasOffsets && !isSetext && !hasSublist;
+  const editable = hasOffsets && !isSetext && !hasSublist && !isHtmlBlock;
 
   useEffect(() => {
     if (!editing) return;
@@ -171,16 +175,16 @@ export function EditableBlock({
         onKeyDown={onKeyDown}
       />
     );
-    return createElement(as, { className: "editable-block editing" }, editor);
+    return createElement(as, { id, className: "editable-block editing" }, editor);
   }
 
   if (!editable) {
-    return createElement(as, null, children);
+    return createElement(as, { id }, children);
   }
 
   return createElement(
     as,
-    { className: "editable-block", onDoubleClick: startEdit },
+    { id, className: "editable-block", onDoubleClick: startEdit },
     children
   );
 }

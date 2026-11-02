@@ -8,6 +8,7 @@ interface SidebarProps {
   /** Paths currently open as tabs (subset includes selectedPath when active). */
   openPaths?: ReadonlySet<string>;
   onSelect: (path: string) => void;
+  onFileContextMenu?: (path: string) => void;
 }
 
 type FileNode = { kind: "file"; name: string; path: string };
@@ -87,6 +88,7 @@ export function Sidebar({
   selectedPath,
   openPaths,
   onSelect,
+  onFileContextMenu,
 }: SidebarProps) {
   const tree = useMemo(() => buildTree(files), [files]);
   // Tracks which directories are currently expanded. Default is empty, so all
@@ -169,6 +171,7 @@ export function Sidebar({
               openPaths={openPaths}
               onToggle={toggle}
               onSelect={onSelect}
+              onFileContextMenu={onFileContextMenu}
             />
           ))}
         </div>
@@ -190,6 +193,7 @@ interface TreeItemProps {
   openPaths?: ReadonlySet<string>;
   onToggle: (relPath: string) => void;
   onSelect: (path: string) => void;
+  onFileContextMenu?: (path: string) => void;
 }
 
 function TreeItem({
@@ -200,6 +204,7 @@ function TreeItem({
   openPaths,
   onToggle,
   onSelect,
+  onFileContextMenu,
 }: TreeItemProps) {
   const indent = 6 + depth * 14;
   if (node.kind === "file") {
@@ -213,6 +218,12 @@ function TreeItem({
         }`}
         style={{ paddingLeft: `${indent + 14}px` }}
         onClick={() => onSelect(node.path)}
+        onContextMenu={(e) => {
+          if (!onFileContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onFileContextMenu(node.path);
+        }}
         title={node.path}
       >
         {node.name}
@@ -242,6 +253,7 @@ function TreeItem({
             openPaths={openPaths}
             onToggle={onToggle}
             onSelect={onSelect}
+            onFileContextMenu={onFileContextMenu}
           />
         ))}
     </>

@@ -1,28 +1,51 @@
-import { useCallback, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { CodeView } from "./CodeView";
+import { DocumentLink } from "./DocumentLink";
 import { EditableBlock } from "./EditableBlock";
 import { EditableCell } from "./EditableCell";
+import { DocumentImage, ImageView } from "./ImageView";
 import { MermaidBlock } from "./MermaidBlock";
 import { Properties } from "./Properties";
 import { ResizableTable } from "./ResizableTable";
 import { extractFrontmatter } from "./frontmatter";
+import { scrollToDocumentHash } from "./lib/documentAnchors";
+import { resolveDocumentLink } from "./lib/documentLink";
 import type { TabKind } from "./lib/fileType";
 import { useFileWatcher } from "./hooks/useFileWatcher";
 import { applyBlockEdit, applyCellEdit } from "./markdown-edit";
+
+const htmlSchema = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    img: [...(defaultSchema.attributes?.img ?? []), "width", "height"],
+  },
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href ?? []), "file"],
+    src: [...(defaultSchema.protocols?.src ?? []), "file", "data"],
+  },
+};
 
 export interface Tab {
   /** Absolute file path. Stable identity for the tab. */
   path: string;
   /**
    * How this file is rendered. Only `markdown` gets the editable table/block
-   * pipeline; other kinds render read-only via {@link CodeView}.
+   * pipeline; other kinds render read-only via CodeView or ImageView.
    */
   kind: TabKind;
   /** Current contents (in-memory; may be ahead of disk during a save). */
   source: string;
+  /** Bumped on disk refresh so local image URLs don't reuse cached bytes. */
+  revision?: number;
+  /** A fresh id allows repeated clicks on the same section to scroll again. */
+  navigation?: { hash: string; id: number };
   /**
    * Column widths keyed by each table's `position.start.offset` in the
    * current source. Stable across in-table edits; resets to defaults if
@@ -39,6 +62,7 @@ interface TabContentProps {
   onEditStart: (path: string) => void;
   onEditEnd: (path: string) => void;
   onWatcherChange: (path: string) => void;
+  onOpenFile: (path: string, hash?: string) => void;
   onOpenUrl: (url: string) => void;
 }
 
@@ -55,8 +79,11 @@ export function TabContent({
   onEditStart,
   onEditEnd,
   onWatcherChange,
+  onOpenFile,
   onOpenUrl,
 }: TabContentProps) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const handledNavigationRef = useRef<number | null>(null);
   const onWatcher = useCallback(
     () => onWatcherChange(tab.path),
     [onWatcherChange, tab.path]
@@ -68,6 +95,21 @@ export function TabContent({
     () => (isMarkdown ? extractFrontmatter(tab.source).fm : null),
     [isMarkdown, tab.source]
   );
+
+  useEffect(() => {
+    const navigation = tab.navigation;
+    if (
+      !isActive ||
+      !isMarkdown ||
+      !navigation ||
+      !contentRef.current ||
+      handledNavigationRef.current === navigation.id
+    ) {
+      return;
+    }
+    handledNavigationRef.current = navigation.id;
+    scrollToDocumentHash(contentRef.current, navigation.hash);
+  }, [isActive, isMarkdown, tab.navigation, tab.source]);
 
   const handleStart = useCallback(
     () => onEditStart(tab.path),
@@ -101,8 +143,8 @@ export function TabContent({
     [tab.path, tab.source, onSourceCommit]
   );
 
-  // Non-markdown files render read-only via CodeView (raw text, SQL
-  // highlighting, or a binary placeholder). None of the markdown editing
+  // Non-markdown files render read-only as images, highlighted/raw text,
+  // or a binary placeholder. None of the markdown editing
   // pipeline below applies, so return before it.
   if (tab.kind !== "markdown") {
     return (
@@ -112,7 +154,11 @@ export function TabContent({
         data-path={tab.path}
       >
         <div className="content-inner">
-          <CodeView kind={tab.kind} source={tab.source} path={tab.path} />
+          {tab.kind === "image" ? (
+            <ImageView path={tab.path} revision={tab.revision} />
+          ) : (
+            <CodeView kind={tab.kind} source={tab.source} path={tab.path} />
+          )}
         </div>
       </div>
     );
@@ -121,28 +167,53 @@ export function TabContent({
   return (
     <div
       className="content"
+      ref={contentRef}
       style={{ display: isActive ? "block" : "none" }}
       data-path={tab.path}
     >
       <div className="content-inner">
-        {fm && <Properties fm={fm} onOpenUrl={onOpenUrl} />}
+        {fm && (
+          <Properties
+            fm={fm}
+            onOpenUrl={(url) => {
+              const target = resolveDocumentLink(url, tab.path);
+              if (target?.kind === "local") {
+                onOpenFile(target.path, target.hash);
+              } else if (target?.kind === "external") {
+                onOpenUrl(target.href);
+              }
+            }}
+          />
+        )}
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkFrontmatter]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, htmlSchema]]}
+          urlTransform={(url, key, node) => {
+            if (node.tagName === "img" && key === "src") return url;
+            if (node.tagName === "a" && key === "href") {
+              return resolveDocumentLink(url, tab.path)?.href ?? "";
+            }
+            return defaultUrlTransform(url);
+          }}
           components={{
-            a: ({ href, children, ...rest }) => (
-              <a
+            img: ({ src, alt, title, width, height }) => (
+              <DocumentImage
+                documentPath={tab.path}
+                src={src}
+                alt={alt}
+                title={title}
+                width={width}
+                height={height}
+                revision={tab.revision}
+              />
+            ),
+            a: ({ node: _node, ...rest }) => (
+              <DocumentLink
                 {...rest}
-                href={href}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (e.metaKey && href) {
-                    e.stopPropagation();
-                    onOpenUrl(href);
-                  }
-                }}
-              >
-                {children}
-              </a>
+                documentPath={tab.path}
+                onOpenFile={onOpenFile}
+                onOpenUrl={onOpenUrl}
+              />
             ),
             code: ({ className, children, ...rest }) => {
               // react-markdown gives fenced code blocks a `language-X`
@@ -184,9 +255,10 @@ export function TabContent({
                 onEditEnd={handleEnd}
               />
             ),
-            p: ({ node, children }) => (
+            p: ({ node, children, id }) => (
               <EditableBlock
                 as="p"
+                id={id}
                 node={node}
                 source={tab.source}
                 onCommit={handleBlockCommit}
@@ -196,9 +268,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            li: ({ node, children }) => (
+            li: ({ node, children, id }) => (
               <EditableBlock
                 as="li"
+                id={id}
                 node={node}
                 source={tab.source}
                 onCommit={handleBlockCommit}
@@ -208,9 +281,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            h1: ({ node, children }) => (
+            h1: ({ node, children, id }) => (
               <EditableBlock
                 as="h1"
+                id={id}
                 multiline={false}
                 node={node}
                 source={tab.source}
@@ -221,9 +295,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            h2: ({ node, children }) => (
+            h2: ({ node, children, id }) => (
               <EditableBlock
                 as="h2"
+                id={id}
                 multiline={false}
                 node={node}
                 source={tab.source}
@@ -234,9 +309,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            h3: ({ node, children }) => (
+            h3: ({ node, children, id }) => (
               <EditableBlock
                 as="h3"
+                id={id}
                 multiline={false}
                 node={node}
                 source={tab.source}
@@ -247,9 +323,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            h4: ({ node, children }) => (
+            h4: ({ node, children, id }) => (
               <EditableBlock
                 as="h4"
+                id={id}
                 multiline={false}
                 node={node}
                 source={tab.source}
@@ -260,9 +337,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            h5: ({ node, children }) => (
+            h5: ({ node, children, id }) => (
               <EditableBlock
                 as="h5"
+                id={id}
                 multiline={false}
                 node={node}
                 source={tab.source}
@@ -273,9 +351,10 @@ export function TabContent({
                 {children}
               </EditableBlock>
             ),
-            h6: ({ node, children }) => (
+            h6: ({ node, children, id }) => (
               <EditableBlock
                 as="h6"
+                id={id}
                 multiline={false}
                 node={node}
                 source={tab.source}

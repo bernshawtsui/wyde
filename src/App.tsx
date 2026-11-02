@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { basename } from "@tauri-apps/api/path";
 import {
   WebviewWindow,
@@ -10,13 +10,14 @@ import {
 import { Sidebar } from "./Sidebar";
 import { Pane } from "./Pane";
 import { type Tab } from "./TabContent";
-import { loadFile, writeFile } from "./fs";
-import { type DecodedFile, fileKindForPath, type TabKind } from "./lib/fileType";
+import { loadFile, writeFile, type LoadedFile } from "./fs";
+import { fileKindForPath, type TabKind } from "./lib/fileType";
 import { useDragDropFolder } from "./hooks/useDragDropFolder";
 import { useFolderFiles } from "./hooks/useFolderFiles";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useZoom } from "./hooks/useZoom";
 import { errorMessage } from "./lib/error";
+import { showFileContextMenu } from "./lib/fileContextMenu";
 import {
   DEFAULT_SPLIT_RATIO,
   type DropZone,
@@ -38,8 +39,9 @@ const DRAG_THRESHOLD_PX = 5;
 /** Derive a tab's rendered kind and in-memory text from a loaded file. */
 function tabFieldsFor(
   path: string,
-  loaded: DecodedFile
+  loaded: LoadedFile
 ): { kind: TabKind; source: string } {
+  if (loaded.kind === "image") return { kind: "image", source: "" };
   if (loaded.kind === "binary") return { kind: "binary", source: "" };
   return { kind: fileKindForPath(path), source: loaded.text };
 }
@@ -91,6 +93,7 @@ export default function App() {
   const pendingRefreshRef = useRef<Set<string>>(new Set());
   const panesRef = useRef<PaneState[]>(panes);
   const focusedPaneIdRef = useRef<string>(focusedPaneId);
+  const navigationIdRef = useRef(0);
   const splitRatioRef = useRef<number>(splitRatio);
   const panesRowRef = useRef<HTMLDivElement | null>(null);
   const splitDragRef = useRef<{ rect: DOMRect } | null>(null);
@@ -181,7 +184,9 @@ export default function App() {
         panes: prev.panes.map((p) => ({
           ...p,
           tabs: p.tabs.map((t) =>
-            t.path === path ? { ...t, ...fields } : t
+            t.path === path
+              ? { ...t, ...fields, revision: (t.revision ?? 0) + 1 }
+              : t
           ),
         })),
       }));
@@ -246,35 +251,51 @@ export default function App() {
     [updateTab]
   );
 
-  const openTab = useCallback(async (path: string) => {
-    // If already open in any pane, just activate it there and shift focus.
-    const existing = findPaneByPath(panesRef.current, path);
-    if (existing) {
-      const { panes: next, focusedPaneId: nextFocused } = activatePath(
-        panesRef.current,
-        path,
-        focusedPaneIdRef.current
-      );
-      setPaneState({ panes: next, focusedPaneId: nextFocused });
-      return;
-    }
-    try {
-      const newTab: Tab = {
-        path,
-        ...tabFieldsFor(path, await loadFile(path)),
-        widthsByTableOffset: {},
-      };
-      const target = focusedPaneIdRef.current;
-      const { panes: next, focusedPaneId: nextFocused } = addTabToPane(
-        panesRef.current,
-        target,
-        newTab
-      );
-      setPaneState({ panes: next, focusedPaneId: nextFocused });
-    } catch (e) {
-      setError(`load: ${errorMessage(e)}`);
-    }
-  }, []);
+  const openTab = useCallback(
+    async (path: string, paneId?: string, hash?: string) => {
+      const target = paneId ?? focusedPaneIdRef.current;
+      const navigation = hash === undefined
+        ? undefined
+        : { hash, id: ++navigationIdRef.current };
+      // If already open in any pane, just activate it there and shift focus.
+      const existing = findPaneByPath(panesRef.current, path);
+      if (existing) {
+        setPaneState((prev) =>
+          activatePath(prev.panes, path, prev.focusedPaneId, navigation)
+        );
+        setError(null);
+        return;
+      }
+      try {
+        const newTab: Tab = {
+          path,
+          ...tabFieldsFor(path, await loadFile(path)),
+          revision: 0,
+          widthsByTableOffset: {},
+          ...(navigation ? { navigation } : {}),
+        };
+        // A folder switch or pane close must not resurrect a late file load.
+        if (!panesRef.current.some((p) => p.id === target)) return;
+        setPaneState((prev) => {
+          if (!prev.panes.some((p) => p.id === target)) return prev;
+          return addTabToPane(prev.panes, target, newTab);
+        });
+        setError(null);
+      } catch (e) {
+        if (panesRef.current.some((p) => p.id === target)) {
+          setError(`load: ${errorMessage(e)}`);
+        }
+      }
+    },
+    []
+  );
+
+  const onOpenFile = useCallback(
+    (path: string, paneId: string, hash?: string) => {
+      void openTab(path, paneId, hash);
+    },
+    [openTab]
+  );
 
   const onActivateTab = useCallback((paneId: string, index: number) => {
     // The click event fires after a drag's mouseup. If a drag actually
@@ -453,6 +474,22 @@ export default function App() {
     },
     [openTab]
   );
+
+  const onFileContextMenu = useCallback((path: string) => {
+    void showFileContextMenu(
+      path,
+      (filePath) => {
+        void revealItemInDir(filePath)
+          .then(() => setError(null))
+          .catch((e) => setError(`reveal: ${errorMessage(e)}`));
+      },
+      (filePath) => {
+        void openPath(filePath)
+          .then(() => setError(null))
+          .catch((e) => setError(`open: ${errorMessage(e)}`));
+      }
+    ).catch((e) => setError(`menu: ${errorMessage(e)}`));
+  }, []);
 
   // Auto-pick a file when the folder loads / changes. Prefer test.md, then the
   // first markdown file, then the first file of any kind — so a fresh open
@@ -697,6 +734,7 @@ export default function App() {
             selectedPath={activePath}
             openPaths={openPaths}
             onSelect={onSelectFile}
+            onFileContextMenu={onFileContextMenu}
           />
         )}
         <main className="main">
@@ -770,6 +808,7 @@ export default function App() {
                         onEditStart={onEditStart}
                         onEditEnd={onEditEnd}
                         onWatcherChange={onWatcherChange}
+                        onOpenFile={onOpenFile}
                         onOpenUrl={openExternalUrl}
                       />
                     </div>

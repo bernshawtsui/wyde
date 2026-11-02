@@ -1,20 +1,31 @@
 /**
- * File classification for the viewer. Extension decides how a *text* file is
- * rendered (markdown vs. syntax-highlighted vs. plain); whether a file is text
- * at all is decided from its bytes at load time — see {@link decodeTextFile}.
+ * File classification for the viewer. Known image formats render directly;
+ * other files are decoded as text or classified as binary at load time.
  */
 
-/** How a text file is rendered. */
-export type FileKind = "markdown" | "sql" | "yaml" | "text";
+/** How a supported file is rendered. */
+export type FileKind = "markdown" | "sql" | "yaml" | "text" | "image";
 
 /** Effective kind of an open tab — a {@link FileKind}, or `binary` when the
  * file's bytes don't decode as UTF-8 text. */
 export type TabKind = FileKind | "binary";
 
+const IMAGE_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "avif",
+  "bmp",
+  "ico",
+]);
+
 /**
  * Classify a path by its extension. Pure and case-insensitive. Anything that
- * isn't a recognized highlighted kind is treated as plain `text`; the binary
- * case is never decided here (it needs the bytes).
+ * isn't a recognized image or highlighted kind is treated as plain `text`;
+ * the binary case is never decided here (it needs the bytes).
  */
 export function fileKindForPath(path: string): FileKind {
   const base = path.slice(path.lastIndexOf("/") + 1);
@@ -26,6 +37,7 @@ export function fileKindForPath(path: string): FileKind {
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "sql") return "sql";
   if (ext === "yaml" || ext === "yml") return "yaml";
+  if (IMAGE_EXTENSIONS.has(ext)) return "image";
   return "text";
 }
 

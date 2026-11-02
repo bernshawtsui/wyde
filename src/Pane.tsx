@@ -41,6 +41,7 @@ interface PaneProps {
   onEditStart: (path: string) => void;
   onEditEnd: (path: string) => void;
   onWatcherChange: (path: string) => void;
+  onOpenFile: (path: string, paneId: string, hash?: string) => void;
   onOpenUrl: (url: string) => void;
 }
 
@@ -64,6 +65,7 @@ export function Pane({
   onEditStart,
   onEditEnd,
   onWatcherChange,
+  onOpenFile,
   onOpenUrl,
 }: PaneProps) {
   const paneBodyRef = useRef<HTMLDivElement | null>(null);
@@ -134,6 +136,7 @@ export function Pane({
               onEditStart={onEditStart}
               onEditEnd={onEditEnd}
               onWatcherChange={onWatcherChange}
+              onOpenFile={(path, hash) => onOpenFile(path, pane.id, hash)}
               onOpenUrl={onOpenUrl}
             />
           ))

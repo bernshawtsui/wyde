@@ -50,10 +50,16 @@ src/                    React app
   EditableCell.tsx      Click-to-edit <td>
   EditableBlock.tsx     Double-click-to-edit paragraphs / headings / list items
   MermaidBlock.tsx      Renders ```mermaid``` fenced blocks as SVG diagrams
+  ImageView.tsx         Local/remote inline images + standalone image previews
+  DocumentLink.tsx      Local-file navigation + external link handling
   Properties.tsx        YAML frontmatter "Properties" panel
   markdown-edit.ts      Surgical AST cell + block replacement
   frontmatter.ts        YAML frontmatter parser
   fs.ts                 Tauri filesystem adapter
+  lib/imageSource.ts    Document-relative image URL resolution
+  lib/fileContextMenu.ts  Native sidebar menu for Finder and default-app opening
+  lib/documentLink.ts   Document-relative link resolution + scheme validation
+  lib/documentAnchors.ts  In-tab heading and HTML anchor navigation
   styles.css            All app styling
 src-tauri/              Rust shell + Tauri config + capabilities
 assets/                 Source assets (logo)
@@ -77,10 +83,21 @@ pnpm test:coverage # text + HTML coverage report
   `frontmatter.ts` (YAML parse / malformed input handling),
   `lib/error.ts`.
 - **Components without Tauri deps** — `Sidebar`, `Properties`,
-  `ResizableTable` (drag pipeline incl. commit-on-drop),
+  `ResizableTable` (rendered-edge alignment, zoom-aware dragging, reflow and
+  hidden-table measurement, observer cleanup, and commit-on-drop),
   `EditableCell`, `EditableBlock` (ATX guard, sublist guard,
   Cmd+Enter behavior), `TabBar`.
 - **Pure hooks** — `useZoom`, `useGlobalShortcuts`.
+- **Images** — path resolution, file classification, image load failures and
+  refreshes, sanitized HTML images, and source-offset preservation through the
+  `TabContent` rendering pipeline. `fs.ts`'s image/text classification is tested
+  with a mocked filesystem boundary.
+- **Document links** - relative/file URL resolution, safe external schemes,
+  section anchors, tab reuse, concurrent loads, and originating-pane routing.
+  `App.test.tsx` exercises the real components with mocked native boundaries.
+- **Sidebar context menus** - right-click file targeting, native menu lifecycle,
+  Finder reveal and default-app calls, opener permissions, and visible errors,
+  with the Tauri boundary mocked.
 
 ### What's NOT covered (intentional)
 
@@ -89,9 +106,10 @@ pnpm test:coverage # text + HTML coverage report
   `@tauri-apps/api/webview`. Mocking those would test our mocks; real
   coverage needs an E2E setup (`tauri-driver` + WebDriver) which is
   out of scope here.
-- **`fs.ts`** — same reason; it's an adapter.
-- **`App.tsx` and `TabContent.tsx`** — they pull in the Tauri APIs
-  through hooks. The pieces they orchestrate are individually tested.
+- **Native `fs.ts` operations** — the real filesystem and watchers still need
+  E2E coverage; unit tests only cover the loading/classification branch.
+- **Full native window flow** - link orchestration is covered with mocked
+  Tauri APIs; actual webview navigation and native dialogs still need E2E coverage.
 - **Rust shell** — five lines of plugin registration; nothing to
   test.
 
@@ -138,10 +156,19 @@ tools editing the same file.
 
 ## Tauri-specific notes
 
+- **Table resizers** give the table a definite width for fixed layout and
+  measure header-cell edges rather than adding requested column widths.
+  A `ResizeObserver` tracks the table and its columns; DOM rectangles and
+  pointer deltas must be converted out of CSS `zoom` before use as local widths.
+
 - **fs scope** is set to `**` in
   [`src-tauri/capabilities/default.json`](./src-tauri/capabilities/default.json).
   Single-user local app; the user is opening their own files. Tighten
   if redistributing.
+- **Local images** use `convertFileSrc()` and Tauri's asset protocol, enabled
+  in `tauri.conf.json` with the same `**` scope. Keep the `protocol-asset` Cargo
+  feature enabled. Relative image paths resolve from the containing Markdown
+  file, not the folder root or the Vite server.
 - **Multi-window** uses `WebviewWindow` from `@tauri-apps/api`. Each
   window is an independent React tree (independent folder, file list,
   watcher state).
@@ -151,6 +178,15 @@ tools editing the same file.
 - **External link clicks** intentionally `preventDefault` so the
   webview never navigates away. Cmd+click opens via
   `@tauri-apps/plugin-opener`.
+- **Local link clicks** use the tab loader, with paths resolved relative to the
+  source document. Their `href` is an encoded `file://` URL, never a Vite route.
+  Do not serve document files from Vite's `public/` directory or rewrite links
+  to `localhost`; the same routing works in dev and packaged builds.
+- **Sidebar context menus** use Tauri's native `Menu.popup()` and the opener
+  plugin's `revealItemInDir()` and `openPath()`. `core:default` and
+  `opener:default` cover menus and Finder reveal; a scoped
+  `opener:allow-open-path` permits local paths with the system default app only,
+  not arbitrary application overrides. Menus are released after dismissal on macOS.
 
 ## Why pnpm
 
