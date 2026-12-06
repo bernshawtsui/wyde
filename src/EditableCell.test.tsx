@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditableCell } from "./EditableCell";
 
@@ -44,24 +44,42 @@ describe("EditableCell", () => {
     const { container } = renderCell();
     const cell = container.querySelector("td");
     expect(cell?.textContent).toBe("Ada");
-    expect(container.querySelector("input")).toBeNull();
+    expect(container.querySelector("textarea")).toBeNull();
   });
 
-  it("click enters edit mode, focuses + selects the input", async () => {
+  it("double-click enters edit mode, focuses + selects the editor", async () => {
     const user = userEvent.setup();
     const { onEditStart } = renderCell();
-    await user.click(screen.getByText("Ada"));
-    const input = screen.getByRole("textbox") as HTMLInputElement;
+    await user.dblClick(screen.getByText("Ada"));
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
     expect(input).toBeInTheDocument();
     expect(input.value).toBe("Ada");
     expect(document.activeElement).toBe(input);
     expect(onEditStart).toHaveBeenCalledTimes(1);
   });
 
+  it("a single click leaves the cell readable so its text can be selected", async () => {
+    const user = userEvent.setup();
+    const { onEditStart } = renderCell();
+    await user.click(screen.getByText("Ada"));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(onEditStart).not.toHaveBeenCalled();
+  });
+
+  it("Enter that confirms an IME composition does not commit", async () => {
+    const user = userEvent.setup();
+    const { onCommit } = renderCell();
+    await user.dblClick(screen.getByText("Ada"));
+    const input = screen.getByRole("textbox");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it("blur commits the new value via onCommit", async () => {
     const user = userEvent.setup();
     const { onCommit, onEditEnd } = renderCell();
-    await user.click(screen.getByText("Ada"));
+    await user.dblClick(screen.getByText("Ada"));
     const input = screen.getByRole("textbox");
     await user.clear(input);
     await user.type(input, "Ada Lovelace");
@@ -73,7 +91,7 @@ describe("EditableCell", () => {
   it("Enter blurs and commits", async () => {
     const user = userEvent.setup();
     const { onCommit } = renderCell();
-    await user.click(screen.getByText("Ada"));
+    await user.dblClick(screen.getByText("Ada"));
     const input = screen.getByRole("textbox");
     await user.clear(input);
     await user.type(input, "Bertha{Enter}");
@@ -83,7 +101,7 @@ describe("EditableCell", () => {
   it("Escape cancels — onEditStart fired but onCommit never called", async () => {
     const user = userEvent.setup();
     const { onCommit, onEditStart, onEditEnd } = renderCell();
-    await user.click(screen.getByText("Ada"));
+    await user.dblClick(screen.getByText("Ada"));
     const input = screen.getByRole("textbox");
     await user.clear(input);
     await user.type(input, "Will not save{Escape}");
@@ -95,7 +113,7 @@ describe("EditableCell", () => {
   it("blur with unchanged value does not commit (no-op)", async () => {
     const user = userEvent.setup();
     const { onCommit } = renderCell();
-    await user.click(screen.getByText("Ada"));
+    await user.dblClick(screen.getByText("Ada"));
     const input = screen.getByRole("textbox");
     input.blur();
     expect(onCommit).not.toHaveBeenCalled();
@@ -106,6 +124,6 @@ describe("EditableCell", () => {
     const cell = container.querySelector("td");
     expect(cell?.textContent).toBe("Ada");
     // No interaction wires up an input.
-    expect(container.querySelector("input")).toBeNull();
+    expect(container.querySelector("textarea")).toBeNull();
   });
 });

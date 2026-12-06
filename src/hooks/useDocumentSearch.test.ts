@@ -21,16 +21,60 @@ describe("findRangesInContainer", () => {
     for (const r of ranges) expect(r.toString().toLowerCase()).toBe("foo");
   });
 
-  it("finds matches across separate text nodes", () => {
-    const c = makeContainer(
-      "<p>alpha</p><p><strong>al</strong>pha beta</p>"
-    );
-    // 'alpha' in para 1 matches; 'alpha' in para 2 is split across two text
-    // nodes (in <strong> then bare), so it should NOT match — search operates
-    // on per-text-node strings. This is the documented v1 limitation.
+  it("finds a match that inline formatting splits across text nodes", () => {
+    const c = makeContainer("<p>alpha</p><p><strong>al</strong>pha beta</p>");
     const ranges = findRangesInContainer(c, "alpha");
+    expect(ranges).toHaveLength(2);
+    expect(ranges.map((r) => r.toString())).toEqual(["alpha", "alpha"]);
+    // The second match starts in the <strong> and ends in the bare text.
+    expect(ranges[1].startContainer.parentElement?.tagName).toBe("STRONG");
+    expect(ranges[1].endContainer.parentElement?.tagName).toBe("P");
+    expect(ranges[1].endOffset).toBe(3);
+  });
+
+  it("finds phrases across syntax-colored tokens in a code block", () => {
+    const c = makeContainer(
+      '<pre><code><span class="tok">def</span> <span class="tok">load</span>(path):\n    <span class="tok">return</span> 1</code></pre>'
+    );
+    const ranges = findRangesInContainer(c, "def load(");
     expect(ranges).toHaveLength(1);
-    expect(ranges[0].toString()).toBe("alpha");
+    expect(ranges[0].toString()).toBe("def load(");
+    expect(findRangesInContainer(c, "RETURN 1")).toHaveLength(1);
+  });
+
+  it("does not join the end of one block to the start of the next", () => {
+    const c = makeContainer(
+      "<p>foo</p><p>bar</p><table><tbody><tr><td>ab</td><td>cd</td></tr></tbody></table><ul><li>one</li><li>two</li></ul>"
+    );
+    expect(findRangesInContainer(c, "foobar")).toHaveLength(0);
+    expect(findRangesInContainer(c, "abcd")).toHaveLength(0);
+    expect(findRangesInContainer(c, "onetwo")).toHaveLength(0);
+  });
+
+  it("keeps a list item's text apart from its nested list", () => {
+    const c = makeContainer(
+      "<ul><li>outer<ul><li>inner</li></ul>tail</li></ul>"
+    );
+    expect(findRangesInContainer(c, "outerinner")).toHaveLength(0);
+    expect(findRangesInContainer(c, "innertail")).toHaveLength(0);
+    expect(findRangesInContainer(c, "inner")).toHaveLength(1);
+  });
+
+  it("matches a space in the query against a line break in the text", () => {
+    const c = makeContainer("<p>first line\nsecond <em>line</em></p>");
+    const ranges = findRangesInContainer(c, "line second line");
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0].toString()).toBe("line\nsecond line");
+  });
+
+  it("ends a match exactly at a node boundary without spilling over", () => {
+    const c = makeContainer("<p><b>ab</b><i>cd</i></p>");
+    const [range] = findRangesInContainer(c, "ab");
+    expect(range.endContainer.parentElement?.tagName).toBe("B");
+    expect(range.endOffset).toBe(2);
+    const [second] = findRangesInContainer(c, "cd");
+    expect(second.startContainer.parentElement?.tagName).toBe("I");
+    expect(second.startOffset).toBe(0);
   });
 
   it("skips text inside .mermaid-block", () => {

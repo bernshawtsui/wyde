@@ -1,9 +1,14 @@
-import { useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { Outline } from "./Outline";
 import { SearchBar } from "./SearchBar";
 import { TabBar } from "./TabBar";
 import { TabContent } from "./TabContent";
 import type { Pane as PaneState, DropZone } from "./lib/panes";
+import type { ReadingPosition, TableView } from "./lib/session";
+
+/** Below this pane width the outline steps aside: the document wins. */
+const OUTLINE_MIN_PANE_PX = 560;
 
 interface PaneSearchState {
   visible: boolean;
@@ -28,6 +33,10 @@ interface PaneProps {
   /** Which zone within THIS pane is currently under the cursor (if any). */
   hoverZone: DropZone | null;
   searchState: PaneSearchState;
+  /** Show the active document's headings beside it. */
+  outlineVisible: boolean;
+  /** About to jump within the document; lets the app record where from. */
+  onBeforeJump: (paneId: string) => void;
   onSearchQueryChange: (paneId: string, query: string) => void;
   onSearchClose: (paneId: string) => void;
   onActivateTab: (paneId: string, index: number) => void;
@@ -36,8 +45,13 @@ interface PaneProps {
   onTabMouseDown: (paneId: string, path: string, e: ReactMouseEvent) => void;
   onFocus: (paneId: string) => void;
   // Forwarded to every TabContent in this pane.
-  onSourceCommit: (path: string, next: string) => void;
-  onWidthsChange: (path: string, tableOffset: number, widths: number[]) => void;
+  onSourceCommit: (path: string, base: string, next: string) => void;
+  onTableChange: (
+    path: string,
+    tableKey: string,
+    change: Partial<TableView>
+  ) => void;
+  onPositionChange: (path: string, position: ReadingPosition) => void;
   onEditStart: (path: string) => void;
   onEditEnd: (path: string) => void;
   onWatcherChange: (path: string) => void;
@@ -54,6 +68,8 @@ export function Pane({
   canSplitSelf,
   hoverZone,
   searchState,
+  outlineVisible,
+  onBeforeJump,
   onSearchQueryChange,
   onSearchClose,
   onActivateTab,
@@ -61,7 +77,8 @@ export function Pane({
   onTabMouseDown,
   onFocus,
   onSourceCommit,
-  onWidthsChange,
+  onTableChange,
+  onPositionChange,
   onEditStart,
   onEditEnd,
   onWatcherChange,
@@ -69,7 +86,31 @@ export function Pane({
   onOpenUrl,
 }: PaneProps) {
   const paneBodyRef = useRef<HTMLDivElement | null>(null);
+  const [roomForOutline, setRoomForOutline] = useState(true);
+  useLayoutEffect(() => {
+    const body = paneBodyRef.current;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const width = body.clientWidth;
+      // 0 means "not laid out" (a hidden window), not "narrow".
+      setRoomForOutline(width === 0 || width >= OUTLINE_MIN_PANE_PX);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
   const activeTab = pane.tabs[pane.activeIndex];
+  // Stable identity so TabContent's memo isn't defeated on every render.
+  const paneId = pane.id;
+  const openFileInPane = useCallback(
+    (path: string, hash?: string) => onOpenFile(path, paneId, hash),
+    [onOpenFile, paneId]
+  );
+  const beforeJump = useCallback(
+    () => onBeforeJump(paneId),
+    [onBeforeJump, paneId]
+  );
   // During a drag, each pane is in exactly one of three modes:
   //
   //  - SELF-SPLIT: this pane is the source AND can split itself (single-pane
@@ -117,30 +158,41 @@ export function Pane({
             onClose={() => onSearchClose(pane.id)}
           />
         )}
-        {pane.tabs.length === 0 ? (
-          <div className="content">
-            <div className="content-inner">
-              <div className="empty-state">
-                <p className="muted">no file in this pane</p>
+        <div className="pane-main">
+          {pane.tabs.length === 0 ? (
+            <div className="content">
+              <div className="content-inner">
+                <div className="empty-state">
+                  <p className="muted">no file in this pane</p>
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          pane.tabs.map((tab, i) => (
-            <TabContent
-              key={tab.path}
-              tab={tab}
-              isActive={i === pane.activeIndex}
-              onSourceCommit={onSourceCommit}
-              onWidthsChange={onWidthsChange}
-              onEditStart={onEditStart}
-              onEditEnd={onEditEnd}
-              onWatcherChange={onWatcherChange}
-              onOpenFile={(path, hash) => onOpenFile(path, pane.id, hash)}
-              onOpenUrl={onOpenUrl}
+          ) : (
+            pane.tabs.map((tab, i) => (
+              <TabContent
+                key={tab.path}
+                tab={tab}
+                isActive={i === pane.activeIndex}
+                onSourceCommit={onSourceCommit}
+                onTableChange={onTableChange}
+                onPositionChange={onPositionChange}
+                onEditStart={onEditStart}
+                onEditEnd={onEditEnd}
+                onWatcherChange={onWatcherChange}
+                onOpenFile={openFileInPane}
+                onOpenUrl={onOpenUrl}
+              />
+            ))
+          )}
+          {outlineVisible && roomForOutline && activeTab?.kind === "markdown" && (
+            <Outline
+              containerRef={paneBodyRef}
+              path={activeTab.path}
+              source={activeTab.source}
+              onBeforeJump={beforeJump}
             />
-          ))
-        )}
+          )}
+        </div>
         {showSelfSplitOverlays && (
           <>
             <div

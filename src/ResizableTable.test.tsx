@@ -85,6 +85,83 @@ function mockGeometry(
   };
 }
 
+/**
+ * Geometry for a table the user hasn't resized: header cells report their
+ * natural widths while the table carries the `measuring` class and the
+ * requested `<col>` widths otherwise; the outer box reports the pane width
+ * while it is being measured. `minContent` is each column's longest word.
+ */
+function mockAutoGeometry(
+  container: HTMLElement,
+  natural: number[],
+  initialPaneWidth: number,
+  minContent: number[] = natural
+) {
+  const outer = container.querySelector<HTMLDivElement>(".table-outer")!;
+  const scroller = container.querySelector<HTMLDivElement>(".table-wrap")!;
+  const wrap = container.querySelector<HTMLDivElement>(
+    ".resizable-table-wrap"
+  )!;
+  const table = container.querySelector("table")!;
+  const cells = container.querySelectorAll<HTMLTableCellElement>("thead th");
+  let paneWidth = initialPaneWidth;
+  const widths = () =>
+    table.classList.contains("measuring")
+      ? natural
+      : table.classList.contains("measuring-min")
+        ? minContent
+        : Array.from(
+            table.querySelectorAll<HTMLElement>("colgroup col"),
+            (col) => parseFloat(col.style.width)
+          );
+  const total = () => widths().reduce((sum, width) => sum + width, 0);
+  Object.defineProperty(wrap, "offsetWidth", {
+    configurable: true,
+    get: total,
+  });
+  vi.spyOn(wrap, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, total(), 60)
+  );
+  cells.forEach((cell, i) => {
+    vi.spyOn(cell, "getBoundingClientRect").mockImplementation(() => {
+      const current = widths();
+      const offset = current.slice(0, i).reduce((sum, w) => sum + w, 0);
+      return new DOMRect(offset, 0, current[i], 30);
+    });
+  });
+  const visibleWidth = () =>
+    outer.classList.contains("measuring")
+      ? paneWidth
+      : Math.min(paneWidth, total());
+  for (const box of [outer, scroller]) {
+    vi.spyOn(box, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, visibleWidth(), 60)
+    );
+  }
+  Object.defineProperty(scroller, "clientWidth", {
+    configurable: true,
+    get: visibleWidth,
+  });
+  Object.defineProperty(scroller, "scrollWidth", {
+    configurable: true,
+    get: () => Math.max(visibleWidth(), total()),
+  });
+  return {
+    setPaneWidth(next: number) {
+      paneWidth = next;
+    },
+  };
+}
+
+function colWidths(container: HTMLElement) {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      ".resizable-table-wrap colgroup col"
+    ),
+    (col) => parseFloat(col.style.width)
+  );
+}
+
 function handleOffsets(container: HTMLElement) {
   return Array.from(
     container.querySelectorAll<HTMLElement>(".resize-handle"),
@@ -297,5 +374,202 @@ describe("ResizableTable", () => {
     expect(document.body.classList.contains("resizing")).toBe(true);
     fireEvent.mouseUp(window);
     expect(document.body.classList.contains("resizing")).toBe(false);
+  });
+});
+
+describe("ResizableTable auto-fit", () => {
+  it("sizes untouched columns to their content once it can measure them", () => {
+    const onWidthsChange = vi.fn();
+    const { container } = renderTable(3, undefined, onWidthsChange);
+    mockAutoGeometry(container, [60, 150, 2000], 800);
+    notifyResize();
+    // The two short columns get their content width; the long one takes
+    // the rest of the 800px pane.
+    expect(colWidths(container)).toEqual([61, 151, 588]);
+    expect(container.querySelector("table")).toHaveStyle({ width: "800px" });
+    // Auto-fit is display-only: nothing is reported as a user choice.
+    expect(onWidthsChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps a narrow table compact instead of stretching it", () => {
+    const { container } = renderTable(2);
+    mockAutoGeometry(container, [70, 90], 1200);
+    notifyResize();
+    expect(colWidths(container)).toEqual([71, 91]);
+  });
+
+  it("re-fits to the pane when it is resized, without re-measuring content", () => {
+    const { container } = renderTable(3);
+    const geometry = mockAutoGeometry(container, [60, 150, 2000], 800);
+    notifyResize();
+    geometry.setPaneWidth(1300);
+    notifyResize();
+    expect(colWidths(container)).toEqual([61, 151, 1088]);
+    geometry.setPaneWidth(400);
+    notifyResize();
+    expect(colWidths(container)).toEqual([61, 151, 380]);
+  });
+
+  it("leaves widths the user chose alone", () => {
+    const { container } = renderTable(3, [100, 100, 100]);
+    mockAutoGeometry(container, [60, 150, 2000], 800);
+    notifyResize();
+    expect(colWidths(container)).toEqual([100, 100, 100]);
+  });
+
+  it("restores the scroll position it disturbed while measuring", () => {
+    const { container } = renderTable(3);
+    const scroller = container.querySelector<HTMLDivElement>(".table-wrap")!;
+    mockAutoGeometry(container, [60, 150, 2000], 800);
+    scroller.scrollLeft = 240;
+    notifyResize();
+    expect(scroller.scrollLeft).toBe(240);
+    expect(container.querySelector(".measuring, .measuring-min")).toBeNull();
+  });
+
+  it("squeezes wrapping columns so a slightly-too-wide table needs no scrolling", () => {
+    const { container } = renderTable(3);
+    // Capped: 100 + 380 + 380 = 860 in a 700px pane. Both long columns are
+    // prose (longest word 90px), so they can give up 80px each.
+    mockAutoGeometry(container, [99, 3000, 3000], 700, [99, 90, 90]);
+    notifyResize();
+    expect(colWidths(container)).toEqual([100, 300, 300]);
+  });
+
+  it("will not squeeze a column below its longest unbreakable word", () => {
+    const { container } = renderTable(3);
+    mockAutoGeometry(container, [99, 3000, 3000], 700, [99, 340, 90]);
+    notifyResize();
+    expect(colWidths(container)).toEqual([100, 341, 259]);
+  });
+
+  it("fits one column to its content on divider double-click", () => {
+    const onWidthsChange = vi.fn();
+    const { container } = renderTable(2, [100, 100], onWidthsChange);
+    mockAutoGeometry(container, [60, 150], 800);
+    fireEvent.doubleClick(container.querySelectorAll(".resize-handle")[1]!);
+    expect(onWidthsChange).toHaveBeenCalledExactlyOnceWith([100, 151]);
+  });
+
+  it("freezes a narrow first column only while the table overflows its view", () => {
+    const { container } = renderTable(4);
+    const geometry = mockAutoGeometry(container, [79, 900, 900, 900], 700);
+    notifyResize();
+    const table = container.querySelector("table")!;
+    // 80 + 3 * 380 is wider than the 700px view.
+    expect(table.classList.contains("freeze-first")).toBe(true);
+    geometry.setPaneWidth(4000);
+    notifyResize();
+    expect(table.classList.contains("freeze-first")).toBe(false);
+  });
+
+  it("does not freeze a first column that would crowd out the rest", () => {
+    const { container } = renderTable(3, [400, 500, 500]);
+    mockAutoGeometry(container, [400, 500, 500], 700);
+    notifyResize();
+    expect(
+      container.querySelector("table")!.classList.contains("freeze-first")
+    ).toBe(false);
+  });
+});
+
+describe("ResizableTable floating scrollbar", () => {
+  it("is only present while the table is wider than its view", () => {
+    const { container } = renderTable(3, [100, 150, 200]);
+    const geometry = mockAutoGeometry(container, [100, 150, 200], 300);
+    notifyResize();
+    expect(container.querySelector(".table-hscroll")).not.toBeNull();
+    geometry.setPaneWidth(900);
+    notifyResize();
+    expect(container.querySelector(".table-hscroll")).toBeNull();
+  });
+});
+
+describe("ResizableTable pinned header", () => {
+  type Entry = Pick<
+    IntersectionObserverEntry,
+    "target" | "isIntersecting" | "boundingClientRect" | "rootBounds"
+  >;
+  let notify: (entries: Entry[]) => void = () => {};
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: (entries: Entry[]) => void) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+  });
+
+  function report(container: HTMLElement, topY: number, bottomY: number) {
+    const root = new DOMRect(0, 100, 800, 600);
+    const entry = (selector: string, y: number): Entry => ({
+      target: container.querySelector(selector)!,
+      isIntersecting: y >= root.top && y <= root.bottom,
+      boundingClientRect: new DOMRect(0, y, 1, 1),
+      rootBounds: root,
+    });
+    act(() =>
+      notify([
+        entry(".table-sentinel-top", topY),
+        entry(".table-sentinel-bottom", bottomY),
+      ])
+    );
+  }
+
+  it("shows no header copy while the real header is on screen", () => {
+    const { container } = renderTable(3, [100, 150, 200]);
+    report(container, 300, 2000);
+    expect(container.querySelector(".table-head-pin")).toBeNull();
+    expect(container.querySelectorAll("thead")).toHaveLength(1);
+  });
+
+  it("pins a copy with matching column widths once the header scrolls off the top", () => {
+    const { container } = renderTable(3, [100, 150, 200]);
+    report(container, -400, 900);
+    const pin = container.querySelector(".table-head-pin")!;
+    expect(pin).toHaveAttribute("aria-hidden");
+    expect(pin.querySelectorAll("th")).toHaveLength(3);
+    expect(
+      Array.from(
+        pin.querySelectorAll<HTMLElement>("col"),
+        (col) => col.style.width
+      )
+    ).toEqual(["100px", "150px", "200px"]);
+    expect(pin.querySelector("tbody")).toBeNull();
+  });
+
+  it("drops the copy when the table has scrolled past, or back into view", () => {
+    const { container } = renderTable(3, [100, 150, 200]);
+    report(container, -400, 900);
+    expect(container.querySelector(".table-head-pin")).not.toBeNull();
+    report(container, -2000, -50);
+    expect(container.querySelector(".table-head-pin")).toBeNull();
+    report(container, -400, 900);
+    report(container, 120, 1500);
+    expect(container.querySelector(".table-head-pin")).toBeNull();
+  });
+
+  it("moves the header copy and floating scrollbar with the table body", () => {
+    const { container } = renderTable(3, [100, 150, 200]);
+    // 450px of table in a 300px view: the floating scrollbar appears.
+    mockAutoGeometry(container, [100, 150, 200], 300);
+    notifyResize();
+    report(container, -400, 900);
+    const body = container.querySelector<HTMLElement>(".table-wrap")!;
+    const bar = container.querySelector<HTMLElement>(".table-hscroll")!;
+    const clip = container.querySelector<HTMLElement>(".table-head-clip")!;
+    body.scrollLeft = 120;
+    fireEvent.scroll(body);
+    expect(bar.scrollLeft).toBe(120);
+    expect(clip.scrollLeft).toBe(120);
+    bar.scrollLeft = 40;
+    fireEvent.scroll(bar);
+    expect(body.scrollLeft).toBe(40);
+    expect(clip.scrollLeft).toBe(40);
   });
 });

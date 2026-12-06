@@ -9,6 +9,12 @@ interface Shortcuts {
   onNextTab: () => void;
   onPrevTab: () => void;
   onFindInPage: () => void;
+  onToggleTheme: () => void;
+  onOpenFile: () => void;
+  onQuickOpen: () => void;
+  onToggleOutline: () => void;
+  onBack: () => void;
+  onForward: () => void;
 }
 
 /**
@@ -21,6 +27,11 @@ interface Shortcuts {
  *   ⌘F — open find-in-page in the focused pane
  *   ⌘⇧] — activate next tab (browser-style)
  *   ⌘⇧[ — activate previous tab
+ *   ⌘⇧L — flip between light and dark
+ *   ⌥⌘O — open one or more files (no folder needed)
+ *   ⌘P — quick-open a file by name
+ *   ⌘⇧O — show / hide the document outline
+ *   ⌘[ / ⌘] — back / forward through where you've been
  *
  * Each handler preventDefaults so the webview doesn't claim the keystroke.
  */
@@ -33,10 +44,25 @@ export function useGlobalShortcuts({
   onNextTab,
   onPrevTab,
   onFindInPage,
+  onToggleTheme,
+  onOpenFile,
+  onQuickOpen,
+  onToggleOutline,
+  onBack,
+  onForward,
 }: Shortcuts): void {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (!e.metaKey) return;
+      if (e.altKey) {
+        // ⌥ changes the character macOS reports (⌥O is "ø"), so match the
+        // physical key instead.
+        if (e.code === "KeyO" && !e.shiftKey) {
+          e.preventDefault();
+          onOpenFile();
+        }
+        return;
+      }
       if (e.shiftKey) {
         // ⌘⇧] / ⌘⇧[ — note: on US layout `]` arrives as `]`, but with shift
         // some browsers report `}` instead. Accept either.
@@ -50,6 +76,17 @@ export function useGlobalShortcuts({
           onPrevTab();
           return;
         }
+        if (e.key === "L" || e.key === "l") {
+          e.preventDefault();
+          onToggleTheme();
+          return;
+        }
+        if (e.key === "O" || e.key === "o") {
+          e.preventDefault();
+          onToggleOutline();
+          return;
+        }
+        return;
       }
       if (e.key === "o") {
         e.preventDefault();
@@ -69,6 +106,15 @@ export function useGlobalShortcuts({
       } else if (e.key === "f") {
         e.preventDefault();
         onFindInPage();
+      } else if (e.key === "p") {
+        e.preventDefault();
+        onQuickOpen();
+      } else if (e.key === "[") {
+        e.preventDefault();
+        onBack();
+      } else if (e.key === "]") {
+        e.preventDefault();
+        onForward();
       }
     }
     window.addEventListener("keydown", onKey);
@@ -82,5 +128,11 @@ export function useGlobalShortcuts({
     onNextTab,
     onPrevTab,
     onFindInPage,
+    onToggleTheme,
+    onOpenFile,
+    onQuickOpen,
+    onToggleOutline,
+    onBack,
+    onForward,
   ]);
 }

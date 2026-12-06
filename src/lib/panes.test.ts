@@ -14,7 +14,7 @@ import {
 import type { Tab } from "../TabContent";
 
 function tab(path: string): Tab {
-  return { path, kind: "markdown", source: `# ${path}`, widthsByTableOffset: {} };
+  return { path, kind: "markdown", source: `# ${path}`, tables: {} };
 }
 
 function singlePane(...tabs: Tab[]): Pane[] {
@@ -66,7 +66,7 @@ describe("addTabToPane", () => {
     const existing = {
       ...tab("/a"),
       source: "unsaved",
-      widthsByTableOffset: { 0: [200] },
+      tables: { t: { widths: [200] } },
     };
     const panes = [makePane([tab("/b")]), makePane([existing])];
     const navigation = { hash: "#details", id: 1 };
@@ -180,7 +180,7 @@ describe("movePaneTab", () => {
       path: "/b",
       kind: "markdown",
       source: "...",
-      widthsByTableOffset: { 12: [100, 200, 300] },
+      tables: { t: { widths: [100, 200, 300] } },
     };
     const panes = singlePane(tab("/a"), movedTab);
     const r = movePaneTab(
@@ -189,8 +189,8 @@ describe("movePaneTab", () => {
       0.5
     );
     expect(r.panes[1].tabs[0]).toBe(movedTab);
-    expect(r.panes[1].tabs[0].widthsByTableOffset).toEqual({
-      12: [100, 200, 300],
+    expect(r.panes[1].tabs[0].tables).toEqual({
+      t: { widths: [100, 200, 300] },
     });
   });
 

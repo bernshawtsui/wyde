@@ -21,6 +21,15 @@ describe("fileKindForPath", () => {
     expect(fileKindForPath("/c/CI.YML")).toBe("yaml");
   });
 
+  it("recognizes python sources and stubs", () => {
+    expect(fileKindForPath("/etl/load_accounts.py")).toBe("python");
+    expect(fileKindForPath("types.pyi")).toBe("python");
+    expect(fileKindForPath("/x/SCRIPT.PY")).toBe("python");
+    // Not everything starting with "py" is Python source.
+    expect(fileKindForPath("/x/module.pyc")).toBe("text");
+    expect(fileKindForPath("pyproject.toml")).toBe("text");
+  });
+
   it.each(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico"])(
     "recognizes %s images case-insensitively",
     (ext) => {

@@ -17,6 +17,12 @@ function setup() {
     onNextTab: vi.fn(noop),
     onPrevTab: vi.fn(noop),
     onFindInPage: vi.fn(noop),
+    onToggleTheme: vi.fn(noop),
+    onOpenFile: vi.fn(noop),
+    onQuickOpen: vi.fn(noop),
+    onToggleOutline: vi.fn(noop),
+    onBack: vi.fn(noop),
+    onForward: vi.fn(noop),
   };
   renderHook(() => useGlobalShortcuts(handlers));
   return handlers;
@@ -40,6 +46,16 @@ describe("useGlobalShortcuts", () => {
     const e = dispatch("o");
     expect(h.onOpenFolder).toHaveBeenCalledTimes(1);
     expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("⌘⇧L calls onToggleTheme and preventDefaults", () => {
+    const h = setup();
+    const e = dispatch("L", { shiftKey: true });
+    expect(h.onToggleTheme).toHaveBeenCalledTimes(1);
+    expect(e.defaultPrevented).toBe(true);
+    // Plain ⌘L is left alone.
+    dispatch("l");
+    expect(h.onToggleTheme).toHaveBeenCalledTimes(1);
   });
 
   it("⌘N calls onNewWindow", () => {

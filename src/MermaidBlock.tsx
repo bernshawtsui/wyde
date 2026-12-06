@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import panzoom, { type PanZoom } from "panzoom";
+import { useEffectiveTheme, type Theme } from "./lib/theme";
 
 /** Cached mermaid module so we only load it once across all blocks. */
 let mermaidPromise: Promise<typeof import("mermaid").default> | null = null;
 
 function loadMermaid(): Promise<typeof import("mermaid").default> {
   if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((m) => {
-      m.default.initialize({
-        startOnLoad: false,
-        theme: "default",
-        securityLevel: "loose", // allow links in diagrams
-      });
-      return m.default;
-    });
+    mermaidPromise = import("mermaid").then((m) => m.default);
   }
   return mermaidPromise;
+}
+
+/** Mermaid's config is global, so it is (re)stated before every render. */
+function mermaidConfig(theme: Theme) {
+  return {
+    startOnLoad: false,
+    theme: theme === "dark" ? ("dark" as const) : ("default" as const),
+    securityLevel: "loose" as const, // allow links in diagrams
+  };
 }
 
 interface MermaidBlockProps {
@@ -41,6 +44,8 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
   const renderId = `mermaid-${reactId.replace(/[^a-zA-Z0-9-]/g, "")}`;
   const containerRef = useRef<HTMLDivElement>(null);
   const pzRef = useRef<PanZoom | null>(null);
+  // Diagrams are drawn with colours baked in, so redraw when the theme flips.
+  const theme = useEffectiveTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +53,7 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
     loadMermaid()
       .then(async (mermaid) => {
         try {
+          mermaid.initialize(mermaidConfig(theme));
           const { svg } = await mermaid.render(renderId, source);
           if (!cancelled) setSvg(svg);
         } catch (e) {
@@ -67,7 +73,7 @@ export function MermaidBlock({ source }: MermaidBlockProps) {
     return () => {
       cancelled = true;
     };
-  }, [source, renderId]);
+  }, [source, renderId, theme]);
 
   // Attach panzoom to the rendered SVG. Re-runs when `svg` changes so the
   // instance follows DOM replacement from dangerouslySetInnerHTML.

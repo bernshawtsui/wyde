@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MermaidBlock } from "./MermaidBlock";
+import { setThemePreference } from "./lib/theme";
 
 // Stub the mermaid module so tests don't depend on real diagram rendering
 // (which would require a fully-featured DOM).
@@ -60,6 +61,22 @@ describe("MermaidBlock", () => {
   it("shows a loading state before render resolves", () => {
     const { container } = render(<MermaidBlock source={"graph TD\nA-->B"} />);
     expect(container.querySelector(".mermaid-loading")).not.toBeNull();
+  });
+
+  it("draws with the app's theme and redraws when it changes", async () => {
+    setThemePreference("light");
+    const { container } = render(<MermaidBlock source={"graph TD\nA-->B"} />);
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(1));
+    expect(initializeMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ theme: "default" })
+    );
+    act(() => setThemePreference("dark"));
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(2));
+    expect(initializeMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ theme: "dark", securityLevel: "loose" })
+    );
+    expect(container.querySelector(".mermaid-block svg")).not.toBeNull();
+    act(() => setThemePreference("system"));
   });
 
   it("renders the SVG returned by mermaid.render", async () => {

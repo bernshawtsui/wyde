@@ -60,6 +60,18 @@ src/                    React app
   lib/fileContextMenu.ts  Native sidebar menu for Finder and default-app opening
   lib/documentLink.ts   Document-relative link resolution + scheme validation
   lib/documentAnchors.ts  In-tab heading and HTML anchor navigation
+  lib/session.ts        Shape of the saved session; parse / merge / trim (pure)
+  lib/sessionStore.ts   Debounced read-merge-write of the session file
+  lib/readingPosition.ts  Scroll position as "which block, how far through"
+  lib/tableKey.ts       Stable per-table keys from header text (rehype plugin)
+  lib/tableSort.ts      Row ordering for click-to-sort
+  lib/highlight.ts      Language lookup; built-in + lazily loaded highlighting
+  lib/fuzzy.ts          Fuzzy matching for quick open
+  lib/paneWidth.ts      Publishes each tab's width to CSS as --pane-width
+  lib/openedFiles.ts    Files handed over by macOS (Finder, Dock)
+  Outline.tsx           Heading list beside the document
+  QuickOpen.tsx         ⌘P file picker
+  RowPanel.tsx          One table row shown as a list of fields
   styles.css            All app styling
 src-tauri/              Rust shell + Tauri config + capabilities
 assets/                 Source assets (logo)
@@ -98,6 +110,13 @@ pnpm test:coverage # text + HTML coverage report
 - **Sidebar context menus** - right-click file targeting, native menu lifecycle,
   Finder reveal and default-app calls, opener permissions, and visible errors,
   with the Tauri boundary mocked.
+- **Session** - `lib/session.ts` and `lib/sessionStore.ts` (damaged files,
+  merging with another window's save, trimming, failed writes), and
+  `App.session.test.tsx` for restore, single files, back / forward, quick open
+  and multi-window restore against an in-memory state file.
+- **Table tools, outline, quick open, highlighting** - `TableTools.test.tsx`,
+  `Outline.test.tsx`, `QuickOpen.test.tsx`, `lib/highlight.test.ts` (which
+  loads real highlight.js grammars).
 
 ### What's NOT covered (intentional)
 
@@ -110,8 +129,12 @@ pnpm test:coverage # text + HTML coverage report
   E2E coverage; unit tests only cover the loading/classification branch.
 - **Full native window flow** - link orchestration is covered with mocked
   Tauri APIs; actual webview navigation and native dialogs still need E2E coverage.
-- **Rust shell** — five lines of plugin registration; nothing to
-  test.
+- **Rust shell** — plugin registration plus a small queue for files
+  macOS asks the app to open. Not unit-tested.
+- **Layout-dependent behavior** — happy-dom does no layout, so reading
+  position, column fitting and anything that depends on real sizes is
+  tested against supplied geometry. Check such changes in WebKit itself
+  (the app's WKWebView is Safari's engine, and differs from Chrome).
 
 ### Adding new tests
 
@@ -172,6 +195,33 @@ tools editing the same file.
 - **Multi-window** uses `WebviewWindow` from `@tauri-apps/api`. Each
   window is an independent React tree (independent folder, file list,
   watcher state).
+- **Session state** lives in one file, `state.json`, in the app data
+  directory (`~/Library/Application Support/com.wyde.app/`) — never in
+  the user's folders. Every window shares it: a window keeps only its
+  own pending changes, and a save re-reads the file, applies them and
+  writes the result to a temporary file that is renamed into place
+  (`fs:allow-mkdir`, `fs:allow-rename`). Saves are debounced and flushed
+  on blur and on close. It stores paths and view settings only, never
+  file contents. Windows are saved under their labels; on a fresh launch
+  the `main` window adopts one entry and reopens the rest under new
+  labels. A window closed while others remain removes its entry
+  (`core:window:allow-destroy` is needed for `onCloseRequested`).
+- **Files opened from Finder** arrive as `RunEvent::Opened` in
+  `src-tauri/src/lib.rs`, which queues the paths and emits `wyde:opened`;
+  whichever window takes the queue (`take_opened_files`) opens them. The
+  `.md` association in `tauri.conf.json` (`bundle.fileAssociations`) only
+  exists in a built `.app`, not under `pnpm dev`.
+- **No CSS container queries on `.content`.** In the WebKit shipped with
+  macOS 15, nodes added inside a size container are skipped for one
+  layout pass; the page is momentarily shorter and a scroll position
+  near its end is lost for good (this broke restoring the reading
+  position when code blocks were colored after first paint). The pane
+  width is published by script as `--pane-width` instead
+  (`lib/paneWidth.ts`).
+- **Syntax highlighting** for SQL, YAML and Python is built in; other
+  languages load a highlight.js grammar on first use (each is its own
+  small chunk in the build). To add one, add it to `LAZY` in
+  `lib/highlight.ts`.
 - **File watcher** uses `@tauri-apps/plugin-fs`'s `watch()` with a
   50 ms debounce. macOS fires multiple events per save; the debounce
   coalesces them.

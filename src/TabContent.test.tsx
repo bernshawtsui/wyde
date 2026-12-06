@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TabContent, type Tab } from "./TabContent";
+import { tableKeyForHeaders } from "./lib/tableKey";
 
 vi.mock("./hooks/useFileWatcher", () => ({ useFileWatcher: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -21,12 +22,13 @@ function renderTab(
       path,
       kind: "markdown" as const,
       source,
-      widthsByTableOffset: {},
+      tables: {},
       ...overrides,
     },
     isActive,
     onSourceCommit: vi.fn(),
-    onWidthsChange: vi.fn(),
+    onTableChange: vi.fn(),
+    onPositionChange: vi.fn(),
     onEditStart: vi.fn(),
     onEditEnd: vi.fn(),
     onWatcherChange: vi.fn(),
@@ -134,6 +136,7 @@ describe("TabContent links", () => {
     );
     fireEvent.doubleClick(screen.getByRole("link", { name: "Design" }));
     fireEvent.click(screen.getByRole("link", { name: "Cell link" }));
+    fireEvent.doubleClick(screen.getByRole("link", { name: "Cell link" }));
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
@@ -308,12 +311,13 @@ describe("TabContent images", () => {
     const source =
       '<img src="photo.png" alt="Photo">\n\n| Name | Value |\n| --- | --- |\n| one | two |\n';
     const { onSourceCommit } = renderTab(source);
-    fireEvent.click(screen.getByRole("cell", { name: "two" }));
+    fireEvent.doubleClick(screen.getByRole("cell", { name: "two" }));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "new" } });
     fireEvent.blur(input);
     expect(onSourceCommit).toHaveBeenCalledWith(
       path,
+      source,
       source.replace(" two |", " new |")
     );
   });
@@ -327,6 +331,7 @@ describe("TabContent images", () => {
     fireEvent.blur(input);
     expect(onSourceCommit).toHaveBeenCalledWith(
       path,
+      source,
       source.replace("Original paragraph.", "Updated paragraph.")
     );
   });
@@ -336,7 +341,125 @@ describe("TabContent images", () => {
       "<p>HTML paragraph</p>\n\n<table><tbody><tr><td>HTML cell</td></tr></tbody></table>"
     );
     fireEvent.doubleClick(screen.getByText("HTML paragraph"));
-    fireEvent.click(screen.getByRole("cell", { name: "HTML cell" }));
+    fireEvent.doubleClick(screen.getByRole("cell", { name: "HTML cell" }));
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+});
+
+describe("TabContent rendering stability", () => {
+  const source =
+    "Intro paragraph.\n\n| Name | Value |\n| --- | --- |\n| one | two |\n";
+
+  it("keeps the same DOM nodes when re-rendered with unrelated prop changes", () => {
+    const { props, rerender } = renderTab(source);
+    const cell = screen.getByRole("cell", { name: "two" });
+    const paragraph = screen.getByText("Intro paragraph.");
+    rerender(<TabContent {...props} isActive={false} />);
+    rerender(<TabContent {...props} onOpenUrl={vi.fn()} />);
+    rerender(<TabContent {...props} tab={{ ...props.tab, revision: 4 }} />);
+    expect(screen.getByRole("cell", { name: "two" })).toBe(cell);
+    expect(screen.getByText("Intro paragraph.")).toBe(paragraph);
+  });
+
+  it("does not discard an in-progress cell edit when the tab re-renders", () => {
+    const { props, rerender, onSourceCommit } = renderTab(source);
+    fireEvent.doubleClick(screen.getByRole("cell", { name: "two" }));
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "half-typed" },
+    });
+    rerender(<TabContent {...props} onOpenUrl={vi.fn()} />);
+    rerender(<TabContent {...props} tab={{ ...props.tab, revision: 1 }} />);
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(input.value).toBe("half-typed");
+    fireEvent.blur(input);
+    expect(onSourceCommit).toHaveBeenCalledWith(
+      path,
+      source,
+      source.replace(" two |", " half-typed |")
+    );
+  });
+
+  it("applies new column widths without re-creating the table's cells", () => {
+    const { props, rerender, container } = renderTab(source);
+    const cell = screen.getByRole("cell", { name: "two" });
+    const key = tableKeyForHeaders(["Name", "Value"]);
+    rerender(
+      <TabContent
+        {...props}
+        tab={{ ...props.tab, tables: { [key]: { widths: [120, 340] } } }}
+      />
+    );
+    const cols = container.querySelectorAll<HTMLElement>("colgroup col");
+    expect(cols[0].style.width).toBe("120px");
+    expect(cols[1].style.width).toBe("340px");
+    expect(screen.getByRole("cell", { name: "two" })).toBe(cell);
+  });
+});
+
+describe("TabContent fenced code", () => {
+  const tokens = (container: HTMLElement, type: string) =>
+    Array.from(
+      container.querySelectorAll(`pre .tok-${type}`),
+      (e) => e.textContent
+    );
+
+  it("colors python, sql and yaml blocks, by any common fence name", () => {
+    const { container } = renderTab(
+      [
+        "```py",
+        "def load(path):  # read",
+        "    return None",
+        "```",
+        "",
+        "```SQL",
+        "SELECT id FROM users WHERE name = 'x'",
+        "```",
+        "",
+        "```yml",
+        "port: 8080",
+        "```",
+      ].join("\n")
+    );
+    expect(tokens(container, "keyword")).toEqual([
+      "def",
+      "return",
+      "SELECT",
+      "FROM",
+      "WHERE",
+    ]);
+    expect(tokens(container, "definition")).toEqual(["load"]);
+    expect(tokens(container, "comment")).toEqual(["# read"]);
+    expect(tokens(container, "string")).toEqual(["'x'"]);
+    expect(tokens(container, "key")).toEqual(["port"]);
+    expect(tokens(container, "number")).toEqual(["8080"]);
+  });
+
+  it("keeps the code's text exactly as written", () => {
+    const code = "x = {'a': 1}\n\n\nprint(x)  # done";
+    const { container } = renderTab("```python\n" + code + "\n```");
+    expect(container.querySelector("pre code")!.textContent).toBe(code + "\n");
+  });
+
+  it("colors other languages once their grammar has loaded", async () => {
+    const code = "const n = 1_000; // count";
+    const { container } = renderTab("```js\n" + code + "\n```");
+    // Readable at once…
+    expect(container.querySelector("pre code")!.textContent).toBe(code + "\n");
+    // …and colored a moment later, with the same text.
+    await waitFor(() =>
+      expect(tokens(container, "keyword")).toEqual(["const"])
+    );
+    expect(tokens(container, "number")).toEqual(["1_000"]);
+    expect(tokens(container, "comment")).toEqual(["// count"]);
+    expect(container.querySelector("pre code")!.textContent).toBe(code + "\n");
+  });
+
+  it("leaves unknown languages, unlabelled blocks and inline code plain", async () => {
+    const { container } = renderTab(
+      "Inline `def x` here.\n\n```klingon\nreturn 1\n```\n\n```\nselect 1\n```"
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    expect(container.querySelectorAll(".tok")).toHaveLength(0);
+    expect(container.querySelectorAll("pre code")).toHaveLength(2);
   });
 });

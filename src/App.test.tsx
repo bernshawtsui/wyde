@@ -20,6 +20,14 @@ const native = vi.hoisted(() => ({
   menuClose: vi.fn(),
   loadFile: vi.fn(),
   writeFile: vi.fn(),
+  pathKind: vi.fn(),
+  readStateFile: vi.fn(),
+  writeStateFile: vi.fn(),
+  takeOpenedFiles: vi.fn(),
+  onFilesOpened: vi.fn(),
+  WebviewWindow: vi.fn(),
+  getAllWebviewWindows: vi.fn(),
+  windowLabel: "main",
   files: [
     { name: "readme.md", path: "/notes/project/readme.md" },
     { name: "other.md", path: "/notes/project/other.md" },
@@ -44,12 +52,24 @@ vi.mock("@tauri-apps/api/core", () => ({
     `asset://localhost/${encodeURIComponent(path)}`,
 }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
-  WebviewWindow: vi.fn(),
-  getCurrentWebviewWindow: () => ({ setTitle: async () => {} }),
+  WebviewWindow: native.WebviewWindow,
+  getAllWebviewWindows: native.getAllWebviewWindows,
+  getCurrentWebviewWindow: () => ({
+    label: native.windowLabel,
+    setTitle: async () => {},
+    onCloseRequested: async () => () => {},
+  }),
 }));
 vi.mock("./fs", () => ({
   loadFile: native.loadFile,
   writeFile: native.writeFile,
+  pathKind: native.pathKind,
+  readStateFile: native.readStateFile,
+  writeStateFile: native.writeStateFile,
+}));
+vi.mock("./lib/openedFiles", () => ({
+  takeOpenedFiles: native.takeOpenedFiles,
+  onFilesOpened: native.onFilesOpened,
 }));
 vi.mock("./hooks/useFolderFiles", () => ({
   useFolderFiles: (folder: string | null) => ({
@@ -89,7 +109,10 @@ function deferredFile() {
 
 async function openApp() {
   const result = render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Open Folder\u2026" }));
+  // The start screen appears once the saved session has been read.
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open Folder\u2026" })
+  );
   await screen.findByRole("heading", { name: "Readme" });
   return result;
 }
@@ -124,6 +147,19 @@ beforeEach(() => {
     if (path.endsWith("missing.md")) throw new Error("file not found");
     return loaded(path);
   });
+  native.windowLabel = "main";
+  native.readStateFile.mockReset().mockResolvedValue(null);
+  native.writeStateFile.mockReset().mockResolvedValue(undefined);
+  native.pathKind
+    .mockReset()
+    .mockImplementation(async (path: string) =>
+      /\.[a-z0-9]+$/i.test(path) ? "file" : "dir"
+    );
+  native.takeOpenedFiles.mockReset().mockResolvedValue([]);
+  native.onFilesOpened.mockReset().mockResolvedValue(() => {});
+  native.getAllWebviewWindows
+    .mockReset()
+    .mockResolvedValue([{ label: "main" }]);
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(
     () => {}
   );
@@ -297,7 +333,7 @@ describe("App local document navigation", () => {
       pending.resolve(loaded(designPath));
     });
     expect(
-      screen.getByRole("heading", { name: "Drag a folder here" })
+      screen.getByRole("heading", { name: "Drag a folder or file here" })
     ).toBeVisible();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.queryByText(/load:/)).not.toBeInTheDocument();
@@ -351,5 +387,121 @@ describe("App local document navigation", () => {
     expect(designPane).toHaveClass("focused");
     expect(screen.getAllByRole("tab")).toHaveLength(2);
     expect(native.loadFile).toHaveBeenCalledTimes(loads);
+  });
+});
+
+describe("App saving edits", () => {
+  async function editHeading(next: string) {
+    fireEvent.doubleClick(screen.getByRole("heading", { name: "Readme" }));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: next } });
+    fireEvent.blur(input);
+  }
+
+  it("writes the edit when the file is unchanged on disk", async () => {
+    await openApp();
+    await editHeading("# Renamed");
+    await waitFor(() => expect(native.writeFile).toHaveBeenCalledOnce());
+    expect(native.writeFile).toHaveBeenCalledWith(
+      readmePath,
+      readme.replace("# Readme", "# Renamed")
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Renamed" })
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a change another tool made elsewhere in the file", async () => {
+    await openApp();
+    const onDisk = `${readme}\n\nAppended by an agent.`;
+    native.loadFile.mockImplementation(async (path: string) =>
+      path === readmePath ? { kind: "text", text: onDisk } : loaded(path)
+    );
+    await editHeading("# Renamed");
+    await waitFor(() => expect(native.writeFile).toHaveBeenCalledOnce());
+    expect(native.writeFile).toHaveBeenCalledWith(
+      readmePath,
+      onDisk.replace("# Readme", "# Renamed")
+    );
+    expect(
+      await screen.findByText("Appended by an agent.")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Renamed" })
+    ).toBeInTheDocument();
+  });
+
+  it("refuses to overwrite a change made to the same text, and says so", async () => {
+    await openApp();
+    const onDisk = readme.replace("# Readme", "# Rewritten elsewhere");
+    native.loadFile.mockImplementation(async (path: string) =>
+      path === readmePath ? { kind: "text", text: onDisk } : loaded(path)
+    );
+    await editHeading("# Renamed");
+    expect(
+      await screen.findByText(/changed on disk where you were editing/)
+    ).toBeInTheDocument();
+    expect(native.writeFile).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("heading", { name: "Rewritten elsewhere" })
+    ).toBeInTheDocument();
+  });
+
+  it("checks a second quick edit against the result of the first", async () => {
+    await openApp();
+    let disk = readme;
+    native.loadFile.mockImplementation(async (path: string) =>
+      path === readmePath ? { kind: "text", text: disk } : loaded(path)
+    );
+    let finishFirstWrite!: () => void;
+    native.writeFile
+      .mockImplementationOnce(
+        (_path: string, text: string) =>
+          new Promise<void>((done) => {
+            finishFirstWrite = () => {
+              disk = text;
+              done();
+            };
+          })
+      )
+      .mockImplementation(async (_path: string, text: string) => {
+        disk = text;
+      });
+
+    await editHeading("# First");
+    await waitFor(() => expect(native.writeFile).toHaveBeenCalledOnce());
+    // Second edit lands while the first write is still in flight.
+    fireEvent.doubleClick(screen.getByText("Other").closest("p")!);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "[Second](other.md)" } });
+    fireEvent.blur(input);
+    await act(async () => finishFirstWrite());
+    await waitFor(() => expect(native.writeFile).toHaveBeenCalledTimes(2));
+    expect(disk).toBe(
+      readme
+        .replace("# Readme", "# First")
+        .replace("[Other](other.md)", "[Second](other.md)")
+    );
+  });
+});
+
+describe("App theme picker", () => {
+  afterEach(() => {
+    localStorage.clear();
+    fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), {
+      target: { value: "system" },
+    });
+  });
+
+  it("is available before a folder is open and applies the choice at once", () => {
+    render(<App />);
+    const picker = screen.getByRole("combobox", { name: "Theme" });
+    expect(picker).toHaveValue("system");
+    fireEvent.change(picker, { target: { value: "dark" } });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(picker).toHaveValue("dark");
+    expect(localStorage.getItem("wyde.theme")).toBe("dark");
+    fireEvent.change(picker, { target: { value: "light" } });
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 });

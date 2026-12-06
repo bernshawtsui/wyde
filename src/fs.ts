@@ -1,10 +1,15 @@
 import {
+  mkdir,
   readDir,
   readFile as readBytes,
+  readTextFile,
+  rename,
+  stat,
   watch,
   writeTextFile,
 } from "@tauri-apps/plugin-fs";
-import { join } from "@tauri-apps/api/path";
+import { appDataDir, join } from "@tauri-apps/api/path";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   decodeTextFile,
   fileKindForPath,
@@ -110,4 +115,48 @@ export async function watchFolder(
   return () => {
     void unwatch();
   };
+}
+
+/** Whether `absPath` is a folder, a file, or neither (missing / unreadable). */
+export async function pathKind(
+  absPath: string
+): Promise<"dir" | "file" | null> {
+  try {
+    const info = await stat(absPath);
+    return info.isDirectory ? "dir" : info.isFile ? "file" : null;
+  } catch {
+    return null;
+  }
+}
+
+const STATE_FILE = "state.json";
+
+/**
+ * Read wyde's own saved state from the app data directory
+ * (`~/Library/Application Support/com.wyde.app/state.json`). Resolves to
+ * null when there is none yet.
+ */
+export async function readStateFile(): Promise<string | null> {
+  try {
+    return await readTextFile(await join(await appDataDir(), STATE_FILE));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Replace the saved state. Written to a temporary file first and then
+ * renamed over the old one, so a crash mid-write can't leave half a file.
+ */
+export async function writeStateFile(contents: string): Promise<void> {
+  const dir = await appDataDir();
+  await mkdir(dir, { recursive: true });
+  // One temporary file per window, so two windows saving at once don't
+  // write into each other's.
+  const temp = await join(
+    dir,
+    `${STATE_FILE}.${getCurrentWebviewWindow().label}.tmp`
+  );
+  await writeTextFile(temp, contents);
+  await rename(temp, await join(dir, STATE_FILE));
 }

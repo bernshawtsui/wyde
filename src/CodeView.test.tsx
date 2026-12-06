@@ -67,6 +67,31 @@ describe("CodeView", () => {
     );
   });
 
+  it("syntax-highlights Python keywords, definitions, strings, and comments", () => {
+    const source =
+      "@cached\ndef load(path: str = 'a.csv') -> None:\n    # read it\n    return None if path is None else 42";
+    const { container } = render(
+      <CodeView kind="python" source={source} path="/etl/load.py" />
+    );
+    // Python shares the always-dark editor panel with SQL and YAML.
+    expect(
+      container.querySelector("pre.code-view.code-view-python")
+    ).not.toBeNull();
+    const text = (selector: string) =>
+      Array.from(container.querySelectorAll(selector)).map(
+        (e) => e.textContent
+      );
+    expect(text(".tok-keyword")).toEqual(["def", "return", "if", "is", "else"]);
+    expect(text(".tok-definition")).toEqual(["load"]);
+    expect(text(".tok-decorator")).toEqual(["@cached"]);
+    expect(text(".tok-string")).toEqual(["'a.csv'"]);
+    expect(text(".tok-comment")).toEqual(["# read it"]);
+    expect(text(".tok-boolean")).toEqual(["None", "None", "None"]);
+    expect(text(".tok-number")).toEqual(["42"]);
+    // Full text is preserved for searching / copy.
+    expect(container.querySelector("pre.code-view")!.textContent).toBe(source);
+  });
+
   it("shows a placeholder for binary files, naming the file", () => {
     render(<CodeView kind="binary" source="" path="/a/b/logo.png" />);
     expect(screen.getByText(/can’t display/i)).toBeInTheDocument();

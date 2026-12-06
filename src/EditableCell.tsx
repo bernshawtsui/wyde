@@ -3,6 +3,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -27,6 +28,11 @@ export interface EditableCellProps extends TdProps {
   onEditEnd?: () => void;
 }
 
+/**
+ * A GFM table cell that turns into an editor on **double-click** — the same
+ * gesture as paragraphs and headings — so a single click or a drag still
+ * selects text for copying, which is what a reader does far more often.
+ */
 export function EditableCell({
   node,
   children,
@@ -38,7 +44,7 @@ export function EditableCell({
 }: EditableCellProps) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const cancelledRef = useRef(false);
   const editStartedRef = useRef(false);
 
@@ -55,6 +61,14 @@ export function EditableCell({
       inputRef.current.select();
     }
   }, [editing]);
+
+  // Grow the editor to show the whole cell, wrapped at the column's width.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!editing || !el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
+  }, [editing, value]);
 
   // If the cell unmounts mid-edit (e.g. file refresh) we still need to
   // release the edit lock so deferred refreshes can run.
@@ -102,7 +116,9 @@ export function EditableCell({
     onCommit(startOffset, value);
   }
 
-  function onKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    // Enter that confirms an IME composition (e.g. pinyin) isn't a save.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
       inputRef.current?.blur();
@@ -116,9 +132,10 @@ export function EditableCell({
   if (editing) {
     return (
       <td {...rest} className="cell-editing">
-        <input
+        <textarea
           ref={inputRef}
           className="cell-input"
+          rows={1}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onBlur={onBlur}
@@ -129,7 +146,7 @@ export function EditableCell({
   }
 
   return (
-    <td {...rest} onClick={startEdit}>
+    <td {...rest} onDoubleClick={startEdit}>
       {children}
     </td>
   );

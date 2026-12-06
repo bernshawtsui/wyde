@@ -1,33 +1,20 @@
 import { useEffect } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { stat } from "@tauri-apps/plugin-fs";
 
 /**
- * Subscribe to native drag-and-drop events for the current window. When the
- * user drops one or more paths, the first directory among them is reported
- * via `onFolderDropped`. Files-only drops are ignored.
+ * Subscribe to native drag-and-drop events for the current window and report
+ * the paths of whatever was dropped — folders and files alike; the caller
+ * decides what to do with each.
  */
-export function useDragDropFolder(
-  onFolderDropped: (path: string) => void
-): void {
+export function useDragDropFolder(onDropped: (paths: string[]) => void): void {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
 
     getCurrentWebview()
-      .onDragDropEvent(async (event) => {
+      .onDragDropEvent((event) => {
         if (event.payload.type !== "drop") return;
-        for (const p of event.payload.paths) {
-          try {
-            const s = await stat(p);
-            if (s.isDirectory) {
-              onFolderDropped(p);
-              return;
-            }
-          } catch {
-            // Path no longer exists or is unreadable; try the next one.
-          }
-        }
+        if (event.payload.paths.length > 0) onDropped(event.payload.paths);
       })
       .then((fn) => {
         if (cancelled) {
@@ -41,5 +28,5 @@ export function useDragDropFolder(
       cancelled = true;
       unlisten?.();
     };
-  }, [onFolderDropped]);
+  }, [onDropped]);
 }

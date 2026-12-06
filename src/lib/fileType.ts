@@ -4,7 +4,13 @@
  */
 
 /** How a supported file is rendered. */
-export type FileKind = "markdown" | "sql" | "yaml" | "text" | "image";
+export type FileKind =
+  | "markdown"
+  | "sql"
+  | "yaml"
+  | "python"
+  | "text"
+  | "image";
 
 /** Effective kind of an open tab — a {@link FileKind}, or `binary` when the
  * file's bytes don't decode as UTF-8 text. */
@@ -37,6 +43,8 @@ export function fileKindForPath(path: string): FileKind {
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "sql") return "sql";
   if (ext === "yaml" || ext === "yml") return "yaml";
+  // `.pyi` are type stubs and `.pyw` windowed scripts; both are plain Python.
+  if (ext === "py" || ext === "pyi" || ext === "pyw") return "python";
   if (IMAGE_EXTENSIONS.has(ext)) return "image";
   return "text";
 }

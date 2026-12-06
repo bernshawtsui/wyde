@@ -36,14 +36,15 @@ unhappy ways:
   noisy diffs, fights automated tools that touch the same file, and
   makes `git blame` useless.
 
-wyde takes a third path: **column width is purely a session-only
-display concern.** Drag a column wider, read your table comfortably,
-close the file. The `.md` on disk never gets touched. Next time you
-open it, columns reset to a sensible default — and the file stays pure
-markdown that every other tool can read without surprise.
+wyde takes a third path: **column width is purely a display concern,
+kept outside the file.** Drag a column wider, read your table
+comfortably, close the file. The `.md` on disk never gets touched.
+wyde remembers the widths in its own settings, so they're there next
+time you open it — and the file stays pure markdown that every other
+tool can read without surprise.
 
 You also get **inline editing for cells, paragraphs, ATX headings, and
-list items**. Click a cell or double-click a paragraph, type, blur to
+list items**. Double-click a cell or a paragraph, type, blur to
 save. The diff on disk shows only the edited block; everything else
 stays byte-identical.
 
@@ -57,11 +58,11 @@ stays byte-identical.
   frontmatter aren't editable inside the app. Edit them in your normal
   editor; the file watcher refreshes the view automatically.
 - **GFM tables only.** No support for alignment beyond what GFM offers.
-- **Column widths reset** on every file open. This is intentional — see
-  above — but if it bites you, that's the trade-off you're choosing.
+- **Sorting is for reading only.** Clicking a column header reorders
+  the rows on screen; the file keeps its own order.
 - **One folder per window** (Obsidian-style). No multi-folder view
   inside a single window; ⌘N opens a new window for a different
-  folder.
+  folder. Single files from anywhere can be opened alongside.
 - **No code signing or auto-update.** Casual-share distribution; if you
   want notarization or in-app updates, that's a separate setup.
 - **No prose WYSIWYG.** Editing prose means editing raw markdown source
@@ -108,8 +109,13 @@ launches are normal double-clicks from the dock or Spotlight.
   containing folder with the original file selected.
 - Choose **Open with Default App** from the same menu to open the original
   file in its system-associated viewer or editor.
-- `.sql`, `.yaml`, and `.yml` files render in a dark code panel with syntax
-  highlighting.
+- Code files render in a dark code panel with syntax highlighting: SQL,
+  YAML, Python, JavaScript / TypeScript, JSON, shell, HTML / XML, CSS /
+  SCSS, Go, Rust, Java, Kotlin, Swift, C / C++, C#, Ruby, PHP, Scala,
+  Lua, R, TOML / INI, diffs, Dockerfiles and Makefiles.
+- Fenced code blocks in markdown get the same highlighting when labelled
+  with one of those languages (` ```ts `, ` ```json `, ` ```bash `, …).
+  Unlabelled blocks and other languages stay plain.
 - Other UTF-8 text files render verbatim and remain searchable.
 - Binary files show a placeholder instead of a decoding error.
 
@@ -137,19 +143,82 @@ launches are normal double-clicks from the dock or Spotlight.
   schemes are blocked, and the app never navigates away from your files.
 
 ### Wide tables
-Real `<table>` elements with draggable column dividers. Drag a column
-edge to widen it; column widths are remembered for the duration of the
-session but never written to disk.
+Real `<table>` elements, laid out for reading:
+
+- **Columns size themselves to their content.** Short columns (ids,
+  types, flags) take only what they need; long prose columns wrap at a
+  comfortable width, grow into any spare room in the pane, and are
+  squeezed a little when that is all it takes to avoid sideways
+  scrolling.
+- **Tables use the full pane width**, while prose keeps a readable line
+  length.
+- **Drag a column edge** to resize it; **double-click the edge** to fit
+  that column to its content. Widths you set are remembered the next
+  time you open the file, but never written into it. A **↔** button
+  beside the table puts them back to automatic.
+- **The header row stays pinned** to the top of the pane while you
+  scroll down a long table.
+- **The first column stays frozen** when a table is wider than the pane
+  (as long as it's narrow enough not to crowd out the rest).
+- **The horizontal scrollbar floats** at the bottom of the pane instead
+  of waiting at the end of the table.
+- **Click a column header to sort** by it: once for ascending, again
+  for descending, a third time for the file's own order. Numbers sort
+  as numbers, empty cells go last. Sorting only changes what you see.
+- **One line per row.** The **≡** button beside a table clips long
+  cells to a single line, so many more rows fit on screen. Remembered
+  per table.
+- **Open a row as a list of fields.** Hover a row and click the **⤢**
+  handle to its left to read that row top to bottom — each column name
+  with its value under it — in a panel beside the table. **↑** / **↓**
+  step through rows, **Esc** closes.
 
 ### Inline editing
-- **Cells** — click once to edit.
-- **Paragraphs, list items, ATX headings (`# … ######`)** — double-click
-  to edit the raw markdown for that block.
+- **Cells, paragraphs, list items, ATX headings (`# … ######`)** —
+  double-click to edit the raw markdown. A single click or a drag just
+  selects text, so copying out of a table works as you'd expect.
 - **Enter** (or blur) saves; **Esc** cancels. In multiline blocks
   (paragraphs, list items), **Enter** inserts a newline and **⌘Enter**
   saves.
 - Edits write back surgically — only the changed block is rewritten,
   so `git diff` stays clean.
+- If another tool changed the file while you were typing, wyde keeps
+  both changes when they touch different parts of the file. If they
+  touch the same text, your edit is not saved and the app tells you,
+  rather than overwriting the other change.
+
+### Picks up where you left off
+- Reopening wyde brings back the folder, the tabs and split you had,
+  and where you were reading in each file. Every folder remembers its
+  own tabs, so switching between folders does too.
+- Column widths and the one-line setting are remembered per table, and
+  follow a table when text around it changes.
+- The start screen lists **recent folders**.
+- None of this is stored in your folders. It lives in one file in
+  wyde's own settings:
+  `~/Library/Application Support/com.wyde.app/state.json`. Delete it to
+  start fresh.
+
+### Getting around
+- **Quick open (⌘P).** Type a few letters of a file's name — `tabc`
+  finds `TabContent.tsx` — and press Enter. Recent folders are in the
+  same list.
+- **Outline (⌘⇧O).** The document's headings beside it, with the
+  section you're reading marked. Click one to jump there.
+- **Back and forward (⌘[ / ⌘]).** After following a link, jumping from
+  the outline or switching files, go back to where you were — to the
+  same spot on the page. The **‹ ›** buttons in the top bar and a
+  mouse's side buttons do the same.
+
+### Single files
+- **⌥⌘O** (or **Open File…** on the start screen) opens files from
+  anywhere, with or without a folder open. Dropping files on the
+  window works too.
+- With no folder open, click the folder name in the top bar to show
+  the file's folder in the sidebar.
+- wyde registers as a viewer for `.md` files, so **Open With → wyde**
+  in Finder works, as does dropping a file on the Dock icon. It does
+  not make itself the default.
 
 ### Tabs and split-screen
 - Click a file in the sidebar to open it in a tab.
@@ -164,11 +233,21 @@ session but never written to disk.
   scrolls into view.
 - Case-insensitive. **Enter** / **↓** = next, **Shift+Enter** / **↑** =
   previous, **Esc** closes the bar.
+- A phrase is found even where formatting splits it — bold or a link
+  mid-sentence, or syntax coloring in a code block — and across a line
+  break inside a paragraph. Matches never span two blocks or table cells.
 
 ### Mermaid diagrams
 - Fenced ` ```mermaid ` blocks render as SVG with a toolbar for
   **zoom in / out / fit / reset**.
 - **⌘-scroll** (or **Ctrl-scroll**) over a diagram zooms; drag to pan.
+
+### Light and dark themes
+- wyde follows the macOS appearance by default.
+- Use the **theme menu** at the right of the top bar to pin **Light** or
+  **Dark**, or go back to **Auto**. **⌘⇧L** flips between light and dark.
+- The choice applies to every wyde window and is remembered across
+  launches. Mermaid diagrams are redrawn to match.
 
 ### Frontmatter properties panel
 YAML frontmatter is parsed and shown above the document as a
@@ -187,8 +266,12 @@ soon as you finish).
 | Shortcut | Action |
 | --- | --- |
 | **⌘O** | Open folder |
+| **⌥⌘O** | Open file(s) |
+| **⌘P** | Quick open: find a file by name |
 | **⌘N** | New empty window |
 | **⌘B** | Toggle sidebar |
+| **⌘⇧O** | Toggle the outline |
+| **⌘[** / **⌘]** | Back / forward |
 | **⌘R** | Reload the active file from disk |
 
 ### Tabs
@@ -207,18 +290,22 @@ soon as you finish).
 | **⇧Enter** / **↑** | Previous match |
 | **Esc** | Close the find bar |
 
-### Zoom
+### Zoom and theme
 | Shortcut | Action |
 | --- | --- |
 | **⌘+** / **⌘=** | Zoom in |
 | **⌘-** | Zoom out |
 | **⌘0** | Reset zoom |
+| **⌘⇧L** | Switch between light and dark |
 
 ### Editing
 | Shortcut | Action |
 | --- | --- |
-| _click cell_ | Edit a table cell |
+| _double-click cell_ | Edit a table cell |
 | _double-click block_ | Edit a paragraph, list item, or ATX heading |
+| _double-click column edge_ | Fit that column to its content |
+| _click column header_ | Sort by that column (view only) |
+| **↑** / **↓** in the row panel | Previous / next row |
 | **Enter** | Save (or insert newline in multiline blocks) |
 | **⌘Enter** | Save (multiline blocks only) |
 | **Esc** | Cancel the edit |
